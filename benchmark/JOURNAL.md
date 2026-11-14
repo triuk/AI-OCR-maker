@@ -90,6 +90,69 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-14 ai-reading (experiment, issues #26 to #30; nothing in the program changed; text passes, boxes need local placement)
+Hypothesis: an AI that reads the crop of one layout region gives better text and word boxes than the automatic
+workflow's export on the same regions (against ADR 0005). Throwaway script, stored answers and comparison page:
+`<benchmark dir>/experiments/ai-reading/`.
+Baseline: the project of 20261111T191400196517Z was gone, so a fresh haiku high trial stands in:
+20261113T233247347943Z-5e57b4 (commit 8878b62) 95.18 / 59 / 238 / 12-61w / 275 / 15; region ids are its own.
+Regions (page: box in pt, reference words), hard: p1-r8 (1: 9.4 511.9 177.1 633.4, 68) faded left edge; p1-r12
+(1: 9.1 767.1 360.3 824.9, 32) screened grey background; p2-r7 (2: 266.8 77.8 619.4 364.6, 329) and p2-r11
+(2: 449.2 412.5 616.8 646.4, 152) binding shadow; p4-r3 (4: 353.5 109.4 611.0 805.5, 470) cut line ends; p5-r2
+(5: 8.3 84.3 177.4 659.7, 401) faded left edge; p6-r6 (6: 362.1 81.4 611.0 328.3, 180) table with day numbers;
+p6-r9 (6: 82.1 792.4 616.1 818.2, 27) white on a dark band. Control: p1-r16 (1: 370.5 431.6 542.1 653.2, 138),
+p5-r6 (5: 369.4 611.6 542.9 814.1, 70). Hard 1659 words in 203 lines, control 208 in 36.
+First pass, one run, hard regions, text-only form (correct % / silent / flagged / unnecessary; text alignment):
+export 90.5 / 41 / 114 / 10 (by boxes 89.9 / 35 / 111 / 8), raw Local OCR 85.6 / 209 by boxes; haiku low 96.5 /
+49 / 5 / 21, haiku high 96.5 / 13 / 45 / 42, sonnet medium 98.0 / 3 / 30 / 135, sonnet high 97.1 / 5 / 43 / 123,
+luna medium 95.4 / 27 / 49 / 104, luna xhigh 96.2 / 18 / 45 / 42, terra medium 98.0 / 2 / 32 / 131, terra high
+97.5 / 2 / 40 / 127. Bad word boxes (missing, extra, split, merged, tangled, far off; export 140, Local OCR 151):
+terra 309 to 340, every other model 785 to 1911. Read block by block (haiku high, 21 blocks of three regions):
+95.1 % / 19 silent against 95.7 % / 11 whole, 2.3 times the tokens.
+Repeats (best three by silent, then correct %; runs 1 / 2 / 3; export in brackets):
+
+| | hard % (90.5) | hard silent (41) | hard bad word boxes (140) | hard bad line boxes (15 of 203) | control % (100) | control silent (0) | control bad word / line boxes (0 / 0) |
+|---|---|---|---|---|---|---|---|
+| terra medium, text | 98.0 / 97.5 / 97.1 | 2 / 2 / 2 | | | 99.5 / 100 / 99.5 | 1 / 0 / 1 | |
+| terra medium, boxes | 97.2 / 98.4 / 96.9 | 6 / 3 / 8 | 340 / 312 / 306 | 0 / 0 / 0 | 99.5 / 99.5 / 99.5 | 1 / 1 / 1 | 31 / 28 / 15; 0 / 0 / 0 |
+| terra high, text | 97.5 / 97.3 / 97.9 | 2 / 3 / 5 | | | 100 / 99.5 / 99.5 | 0 / 1 / 1 | |
+| terra high, boxes | 98.0 / 97.0 / 97.0 | 6 / 5 / 6 | 309 / 334 / 254 | 2 / 0 / 0 | 100 / 100 / 99.5 | 0 / 0 / 0 | 17 / 13 / 13; 0 / 0 / 0 |
+| sonnet medium, text | 98.0 / 98.2 / 98.1 | 3 / 5 / 5 | | | 100 / 100 / 100 | 0 / 0 / 0 | |
+| sonnet medium, boxes, 6 hard regions (91.5; 16; 71; 8) | 94.1 / 95.7 / 96.2 | 17 / 10 / 9 | 819 / 986 / 773 | 55 / 72 / 46 | 91.3 / 100 / 100 | 18 / 0 / 0 | 236 / 230 / 296; 25 / 17 / 35 |
+
+Spread rule: better (worse) than the export only when all three runs are; otherwise no difference. An answer
+with fewer than half of Local OCR's words counts as failed (sonnet medium with boxes broke off on p2-r7 and
+p5-r2 in five of six answers; luna medium and sonnet high once each in the first pass); no request failed
+otherwise. Flagged / unnecessary of the text-only repeats: 25 to 46 / 116 to 136 (export 114 / 10).
+Second witness (text only, hard regions, three runs together; caught / left silent / needless flags):
+
+| | terra medium (124 wrong) | terra high (122) | sonnet medium (94) |
+|---|---|---|---|
+| own marks | 118 / 6 / 374 | 112 / 10 / 387 | 81 / 13 / 406 |
+| disagreement with raw Local OCR | 77 / 47 / 650 | 74 / 48 / 653 | 87 / 7 / 683 |
+| disagreement with a second run | 32 / 92 / 15 | 24 / 98 / 17 | 37 / 57 / 23 |
+| marks or Local OCR | 124 / 0 / 726 | 119 / 3 / 733 | 89 / 5 / 759 |
+| marks or second run | 118 / 6 / 374 | 114 / 8 / 389 | 85 / 9 / 408 |
+
+The silent rest is systematic (the same word in every run: "Církvi" as "Církví", "Stolička" as "Štolička",
+"kytic" as "kytice" on a control region), so a second run of the same model catches almost nothing new; Local
+OCR catches it at twice the needless flags.
+Publisher errors corrected (reference word unknown to the dictionary, replaced by a dictionary word): none by
+an AI reading; the two words listed are misread names ("Lipia", "Tonerovi,"). The export corrected one
+("Sololovny." to "Sokolovny.").
+Cost: 301 requests, 14 955 s of AI time summed, 3.72 M tokens; the repeats 120 requests (none failed or unsent),
+5 774 s, 1.45 M. Ten regions, text / boxes: terra ~410 / 790 s and 134 k / 157 k tokens, sonnet medium ~158 /
+230 to 365 s and 56 k / 70 to 97 k.
+Verdict (user saw the comparison page, 2026-11-14): text passes, boxes need local placement. Text beats the
+export in every run of all three configurations and is no worse on the controls by the spread rule; word boxes
+fail in every run, also on the clean controls; terra's line boxes pass. Best configuration: codex gpt-6.1-terra
+high with boxes, the only one that passes text and line boxes in one answer (medium costs the same and repeats
+"kytice" on a control region). For text alone sonnet medium is as good, steadier and 2.5 times faster.
+Next: word boxes computed from ink along AI-read lines, measured on the stored terra high answers against the
+export and against the same computation along Local OCR's lines, the page 2 binding regions first (follow-up
+issue); raw Local OCR as the second witness beside the AI's marks; a second document before any change to
+ADR 0005.
+
 ### 2026-11-11 layout-regions (branch feat/regions-layout, issue #22, kept; default and only method since 2026-11-13)
 Hypothesis: AI layout regions before OCR (ADR 0006) cut the words out of reading order without costing text.
 Local OCR also reads the page whole and a region takes over words its own reading missed (`with_page_words`;
