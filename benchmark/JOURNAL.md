@@ -90,6 +90,80 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-14 ink-boxes (experiment, issue #31; nothing in the program changed; A + background → F4 passes)
+Hypothesis: word boxes measured on the ink of the working raster along the lines of an AI reading beat the
+export's word boxes on the regions of the round ai-reading, the page 2 binding regions first. Throwaway code
+(`ink_boxes.py`), tables and page: `<benchmark dir>/experiments/ai-reading/`. No new AI request: the stored
+answers of the round ai-reading (terra high and medium with boxes; terra high, terra medium and sonnet medium
+text only; three runs each). Baseline and regions as there (trial 20261113T233247347943Z-5e57b4; hard 1659
+words in 203 lines, control 208 in 36).
+Method: a line's box is only a hint; the line's rows come from the ink's row profile around it, the ink pieces
+along those rows are dealt to the read words (gaps first, the words' lengths second), a word box is the tight
+box of its ink. A = hints from the AI's boxes; B = hints from Local OCR's lines; C = no hints, a text-only
+reading on row bands found from the ink; D = no ink, Local OCR's word boxes with the AI's text aligned onto
+them. Parameters fixed on p1-r16, p5-r6, p5-r2, p4-r3 (three variants tried there); the other six regions held
+out. Floor (the reference as a perfect reading, exact hints): 45 bad word boxes on the hard regions, of them
+25 in p6-r9 (white text on a dark band); control 0; p2-r7 4, p2-r11 4.
+Bad word boxes (missing, extra, split, merged, tangled, far off), runs 1 / 2 / 3:
+
+| | hard (export 140) | control (0) | p2-r7 (53) | p2-r11 (15) | hard without p1-r12, p6-r9, post hoc (123) | hard bad line boxes (15 of 203) | hard correct % by boxes (89.9) | the same reading by alignment |
+|---|---|---|---|---|---|---|---|---|
+| raw Local OCR | 151 | 1 | 57 | 19 | 135 | 10 | 85.6 | 86.2 |
+| terra high's own boxes | 309 / 334 / 254 | 17 / 13 / 13 | 50 / 65 / 26 | 21 / 14 / 23 | 305 / 330 / 250 | 2 / 0 / 0 | 91.9 / 89.5 / 91.6 | 98.0 / 97.0 / 97.0 |
+| A, terra high with boxes | 52 / 52 / 52 | 0 / 0 / 1 | 4 / 4 / 4 | 4 / 4 / 4 | 19 / 19 / 19 | 2 / 2 / 2 | 96.6 / 95.8 / 95.8 | 98.0 / 97.0 / 97.0 |
+| B, terra high's text | 92 / 92 / 92 | 0 / 0 / 1 | 46 / 46 / 46 | 4 / 4 / 4 | 61 / 61 / 61 | 8 / 8 / 8 | 93.0 / 92.3 / 92.3 | 98.0 / 97.0 / 97.0 |
+| C, terra high text only | 96 / 96 / 96 | 0 / 0 / 0 | 9 / 9 / 9 | 3 / 3 / 3 | 29 / 29 / 29 | 8 / 8 / 8 | 93.7 / 93.5 / 94.1 | 97.5 / 97.3 / 97.9 |
+| D, terra high text only | 117 / 117 / 117 | 0 / 0 / 0 | 47 / 47 / 47 | 14 / 14 / 14 | 104 / 104 / 104 | 7 / 7 / 7 | 94.8 / 94.5 / 95.1 | 97.5 / 97.3 / 97.9 |
+
+The runs differ little because the boxes come from the ink; the AI's text moves a box only where it reads
+another number of words on a line. Not placed (hard regions; never dropped, counted as review items): A none
+unplaced, none without a box, 80 words at a doubtful gap; B with the AI's text 19 unplaced; C 43 unplaced and
+11 without a box (all in p1-r12 and p6-r9); D 26 with a cut box and 17 without a box. Silent errors by boxes
+(a right word in a wrong box counts): A 20 / 20 / 21 against 6 / 5 / 6 by alignment, 15 of them in p1-r12 and p6-r9;
+with doubtful words marked for review 7 / 7 / 7 at about 50 more unnecessary marks.
+Where it fails: print over a screen. p6-r9 (white on dark): A 28 bad, export 6, the AI's own boxes 4; p1-r12
+(grey screen): A 5, export 11, the AI's own boxes 0, C 17. These two regions (59 words) hold 33 of A's 52 bad
+boxes and 21 of its 22 right words lost by placing. On the other six hard regions A is at its floor (19 bad of
+1600 words, export 123; 1 / 0 / 0 right words lost, the export's own boxes lose 8 against its text).
+An AI line helps where Local OCR's lines are wrong (p2-r7: B 46, A 4); on the other plain-paper regions B with the AI's text equals A.
+Criterion (fixed before): fewer bad word boxes than the export on the hard regions in all three runs: A, B with
+the AI's text, C and D all pass; no worse on the control regions: all inside the spread; text no worse than
+the same reading by alignment: read strictly none passes, nor would the export against itself (10 words).
+Fallback (second part, after the user's look at the page): a reference-free signal per line, "background":
+the grey just above, below and inside the line is ink by inkgaps' own rule against the page's paper (a line
+printed on paper has paper around it). It fires on every line of p6-r9 and p1-r12 and on no line of the other
+eight regions, in all three runs; ink word count and doubtful gaps also catch them but fire on 47 to 62 and 14
+to 19 good lines of plain paper; disagreement with the AI's boxes never fires. Where it fires: F1 the AI's own
+boxes, F2 Local OCR's boxes with the AI's text, F3 the AI's boxes snapped to ink, F4 the same ink placement on
+a locally normalised raster (inverted under light on dark, halfway threshold between the line's background and
+its ink). Bad word boxes, runs 1 / 2 / 3:
+
+| | hard (export 140) | control (0) | p2-r7 (53) | p2-r11 (15) | p6-r9 (6) | p1-r12 (11) | right words lost by placing, hard |
+|---|---|---|---|---|---|---|---|
+| A alone | 52 / 52 / 52 | 0 / 0 / 1 | 4 | 4 | 28 | 5 | 22 / 21 / 21 |
+| A + background → F1 | 23 / 23 / 23 | 0 / 0 / 1 | 4 | 4 | 4 | 0 | 1 / 0 / 0 |
+| A + background → F2 | 32 / 32 / 32 | 0 / 0 / 1 | 4 | 4 | 5 | 8 | 3 / 2 / 2 |
+| A + background → F3 | 24 / 25 / 25 | 0 / 0 / 1 | 4 | 4 | 4 to 5 | 1 | 1 / 0 / 0 |
+| A + background → F4 | 23 / 23 / 23 | 0 / 0 / 1 | 4 | 4 | 4 | 0 | 1 / 0 / 0 |
+
+A + background → F4 (recommended; F1 equal here but needs the AI's boxes): hard 97.9 / 97.0 / 97.0 % by boxes
+against 98.0 / 97.0 / 97.0 by alignment, silent 5 / 5 / 6 against 6 / 5 / 6, bad line boxes 0 (export 15), no
+review item added. Left: A's floor on plain paper (19) and the four bullets "●" of p6-r9 that the AI reads as
+words and the reference does not have. Fitted to two regions (59 words); thresholds reused from inkgaps and
+evaluation, 5 signals × 4 fallbacks measured, F4 in two forms. Outside the ten regions (raw Local OCR's lines,
+no AI) the signal flags p2-r1 (white on black) and p6-r1 (grey screen), fires on one line of p2-r12 (a white on
+black logo bar) and one false line of p2-r7 (one word in the binding shadow), and misses one screened heading
+(p6-r5, "KULTURNÍ STŘEDISKO", a grey box tight around it).
+Verdict (user saw ink.html, 2026-11-15): A + background → F4 passes: better than the export on the hard
+regions in every run, inside the spread on the controls, no right word lost by placing. The user found the
+boxes on the grey screen (p1-r12) not quite right (first letters at its dark left edge fall outside their
+boxes, still inside the scoring tolerance); left for later: one region of 32 words, and more tuning there
+would fit the rule to it. Rows left out above (terra medium A, B with Local OCR's text, C terra medium and
+sonnet medium) are in `results/ink.md`.
+Next: a second document with a few chosen regions (no reference transcription there: judged on the crops),
+screened print and the binding first; then, if it holds, the experimental switch that lets a project use AI
+reading with ink-placed boxes instead of Local OCR, and ADR 0005 revisited.
+
 ### 2026-11-14 ai-reading (experiment, issues #26 to #30; nothing in the program changed; text passes, boxes need local placement)
 Hypothesis: an AI that reads the crop of one layout region gives better text and word boxes than the automatic
 workflow's export on the same regions (against ADR 0005). Throwaway script, stored answers and comparison page:
