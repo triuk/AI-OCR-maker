@@ -90,6 +90,34 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-15 ai-reading-doc2 (experiment; nothing in the program changed; F4 holds on dark bands, the signal misfires in the binding shadow)
+Hypothesis: A + background → F4 of the round ink-boxes (terra high with boxes, word boxes from the ink along its
+lines, lines on a screen or a dark band measured on a normalised raster) holds on a second document. No reference
+transcription: judged by eye; throwaway `doc2.py` (imports the scripts of the round ink-boxes unchanged), page and
+answers in `<benchmark dir>/experiments/ai-reading-doc2/`.
+Document: zpravodaj-1998-11-c06 (PDFtest; strongest binding shadow of the six, several light-on-dark and screened
+bands). Project 8550442c4b994f31af6d925e577220b3 by the program's Workflow (Import .. Local OCR; claude haiku high
+layout, auto-approved). Regions (page: box in pt, Local OCR words): p1-r2 (1: 10.2 193.0 178.8 559.2, 209) shadow
+at the left edge; p4-r3 (4: 361.0 47.2 615.4 175.6, 102) shadow at the right edge; p5-r6 (5: 7.4 693.4 88.7
+811.8, 15) advertisement in the shadow; p6-r10 (6: 359.6 603.0 613.9 635.7, 3) black heading on a grey screen;
+p6-r12 (6: 78.5 785.9 613.5 814.3, 32) white on a dark band (footer); control p1-r7 (1: 189.1 592.9 361.3 812.2,
+152). One run, six requests, 429 s, 78 k tokens (p1-r7 unsent once for a network outage, nothing stored, sent again).
+Seen (AI words / disagreements with raw Local OCR / lines where background fired): p1-r2 205 / 45 / 2, p4-r3 105 / 13
+/ 0, p5-r6 14 / 4 / 0, p6-r10 2 / 1 / 1, p6-r12 30 / 8 / 2 (inverse), p1-r7 153 / 2 / 0. Background fired on every
+line of the two bands (on p6-r10 with the AI's line; with Local OCR's band-high line it does not) and F4 gave tight
+boxes there, where A smears them over the band. In the shadow A boxes every word into the dark (Local OCR garbles
+the line starts of p1-r2 and drops the line ends of p4-r3). New failure: background fired falsely on two short
+lines in the shadow of p1-r2 ("zajímat:", "stanice.") and F4 made their boxes worse (grown past the edge and into
+the next line); on the first document such a false fire came only from a Local OCR line.
+Text: most disagreements are Local OCR's errors in the shadow; two are silent AI errors on clearly printed words,
+not marked inferred, both read right by Local OCR: p4-r3 "nezdařila" for "nevydařila", p1-r7 "list-" for "líst-"
+(continues "kem").
+Verdict (user saw `ink2.html`, 2026-11-15): broadly satisfactory; the silent errors on clear print are surprising.
+Next: no new AI request needed for either: (1) guard F4 against the shadow's false fire (keep A where F4's boxes
+outgrow the line or the region, or tell a shadow's smooth gradient from a screen), measured on the stored answers of
+both documents; (2) Local OCR as second witness only where it is confident and a dictionary word, measured on the
+first document's reference. Then the experimental switch and ADR 0005 revisited.
+
 ### 2026-11-14 ink-boxes (experiment, issue #31; nothing in the program changed; A + background → F4 passes)
 Hypothesis: word boxes measured on the ink of the working raster along the lines of an AI reading beat the
 export's word boxes on the regions of the round ai-reading, the page 2 binding regions first. Throwaway code
