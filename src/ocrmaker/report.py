@@ -21,7 +21,9 @@ run produced it), the AI requests behind the current step results, and each step
 
 Contributing a section: a step implementation overrides `Step.report(result)` and returns a
 `ReportSection(title, data, summary)` computed from its own committed result (see ocrmaker.step). The
-section appears for as long as the step has a finished result. Its data lands under `sections[<step id>]`;
+section appears for as long as the step has a finished result. A step that failed in the run has no result of
+it: its section of that run's report comes from `Step.report_failure(records)`, the run's diagnostic records of
+the step, when the step offers one (a paused AI reading, say). Its data lands under `sections[<step id>]`;
 per-page metrics go in a "pages" list of {"index" (0-based), ...}. Its summary lines (Markdown) are shown
 under "## <title>" in the human summary. A section that fails to compute is replaced by {"error": ...}, so
 a report is always written. Metrics that are no step's result (manual corrections, say) belong to the step
@@ -86,7 +88,9 @@ def build(project: dict, run: dict, diagnostics: Diagnostics, steps: dict[str, S
     requests = [_request(record) for run_id in run_ids for record in records[run_id]
                 if record["kind"] == "ai_request" and record.get("step")
                 and current.get(record["step"]) == record["run_id"]]
-    sections = _sections(steps, results)
+    failed = {entry["id"]: [record for record in records[run["id"]] if record.get("step") == entry["id"]]
+              for entry in entries if entry["state"] == "failed" and entry["run_id"] == run["id"]}
+    sections = _sections(steps, results, failed)
     report = {
         "report": REPORT_VERSION,
         "generated": run["finished"],
@@ -126,14 +130,21 @@ def _totals(requests: list[dict]) -> dict:
                        for (provider, model), count in models.items()]}
 
 
-def _sections(steps: dict[str, Step], results: Callable[[str], StepResult | None]) -> dict[str, ReportSection]:
+def _sections(steps: dict[str, Step], results: Callable[[str], StepResult | None],
+              failed: dict[str, list[dict]]) -> dict[str, ReportSection]:
+    """Each step's section; `failed` holds this run's diagnostic records of each step that failed in it."""
     sections = {}
     for step_id in STEP_IDS:
-        step, result = steps.get(step_id), None
-        if step is None or (result := results(step_id)) is None:
+        step = steps.get(step_id)
+        if step is None:
             continue
         try:
-            section = step.report(result)
+            section = step.report_failure(failed[step_id]) if step_id in failed else None
+            if section is None:
+                result = results(step_id)
+                if result is None:
+                    continue
+                section = step.report(result)
         except Exception as exc:  # noqa: BLE001 - a broken section must not cost the whole report
             section = ReportSection(step_id, {"error": f"{type(exc).__name__}: {exc}"},
                                     [f"The section could not be computed: {type(exc).__name__}: {exc}"])

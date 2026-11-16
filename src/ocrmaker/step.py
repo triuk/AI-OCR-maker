@@ -191,6 +191,12 @@ class Step:
         """
         return None
 
+    def report_failure(self, records: list[dict]) -> ReportSection | None:
+        """This step's section of the report of a run in which it failed (a failed step has no result of that
+        run), computed from the run's diagnostic records of the step; None adds none, and the section of the
+        step's committed result, if it has one, stays."""
+        return None
+
 
 @dataclass
 class ReportSection:
