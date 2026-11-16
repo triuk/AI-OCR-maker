@@ -52,7 +52,7 @@ from pathlib import Path
 import numpy
 import pymupdf
 
-from .inkgaps import _square, load_grey
+from .inkgaps import square, load_grey
 from .pages import apply_rect, multiply
 
 REGIONS_STEP = "regions"
@@ -346,7 +346,7 @@ class Ink:
         th = text_height_pt * abs(self.to_px[0])         # text height in work pixels
         self.th = th
         win = max(3, round(PAPER_WINDOW * th)) | 1
-        local = _square(_square(grey, win, numpy.max), win, numpy.mean)
+        local = square(square(grey, win, numpy.max), win, numpy.mean)
         darkest = float(numpy.percentile(grey, 0.5))
         col = _edge_zone(numpy.percentile(grey, PROFILE_SHARE, axis=0), darkest)
         row = _edge_zone(numpy.percentile(grey, PROFILE_SHARE, axis=1), darkest)

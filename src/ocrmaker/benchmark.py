@@ -160,7 +160,8 @@ class Benchmark:
         # A trial measures the automatic result: the AI's layout regions are approved as they come (no person). A
         # configuration that does not name a setting added later keeps what an older project keeps: without
         # `ai_reading` it is the Local OCR (Tesseract) baseline.
-        settings = project_settings.merged({}, project_settings.EARLIER | changes | {"layout_auto_approve": True})
+        settings = project_settings.merged({}, project_settings.OLDER_PROJECT_VALUES | changes
+                                           | {"layout_auto_approve": True})
         shared = LOCAL_STEPS
         # The code the trial runs is the one checked out when it starts; a commit made meanwhile is not.
         code, revision = code_version(shared), commit()

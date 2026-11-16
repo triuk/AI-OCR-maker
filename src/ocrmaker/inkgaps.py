@@ -199,7 +199,7 @@ def _line_gaps(page: _Page, line: dict, every_word, to_raster: Matrix, page_rati
         if end - start < MIN_WIDTH * height:
             continue
         rows = numpy.flatnonzero(ink[:, start:end].any(axis=1))
-        if rows.size == 0 or _continues_vertically(page, top, bottom, start, end, height):
+        if rows.size == 0 or continues_vertically(page, top, bottom, start, end, height):
             continue
         if ink[rows[0]:rows[-1] + 1, start:end].mean() > MAX_FILL:
             continue  # solid ink: a bullet, a bar, or the background around inverted (light on dark) text
@@ -241,7 +241,7 @@ def _word_gap(spaces: list[float], height: float, page_ratio: float | None) -> f
     return max(spacing * WORD_GAP_SHARE, 0.08 * height)
 
 
-def _continues_vertically(page: _Page, top: int, bottom: int, start: int, end: int, height: float) -> bool:
+def continues_vertically(page: _Page, top: int, bottom: int, start: int, end: int, height: float) -> bool:
     """Whether the ink runs on above and below the line, as a rule, an image edge or a shadow does."""
     span = max(2, round(height / 3))
     above = page.ink(max(0, top - span), top, around=span) if top > 0 else None
@@ -300,7 +300,7 @@ def uncovered_edge_lines(recognised: dict, raster: Path, to_raster: Matrix) -> l
                 if (right - left < MIN_WIDTH * line or right - left > EDGE_MAX_WIDTH * page.width
                         or left < EDGE_MARGIN * line or right > page.width - EDGE_MARGIN * line
                         or y1 - y0 < EDGE_LINE_HEIGHTS[0] * line or fill > MAX_FILL
-                        or _continues_vertically(page, y0, y1, left, right, y1 - y0)):
+                        or continues_vertically(page, y0, y1, left, right, y1 - y0)):
                     continue
                 found.append(box)
     return found
@@ -327,7 +327,8 @@ def _window(values: numpy.ndarray, size: int, reduce, axis: int) -> numpy.ndarra
     return reduce(windows, axis=-1)
 
 
-def _square(values: numpy.ndarray, size: int, reduce) -> numpy.ndarray:
+def square(values: numpy.ndarray, size: int, reduce) -> numpy.ndarray:
+    """`reduce` (numpy.mean, max, min) over the size x size window around each pixel; edges repeated."""
     return _window(_window(values, size, reduce, 0), size, reduce, 1)
 
 
@@ -344,9 +345,9 @@ def _descreened(raster: Path, boxes) -> _Page:
     grey = load_grey(raster).astype(numpy.float32)
     line = _line_height(boxes, grey.shape[0])
     size = round(DESCREEN * line)
-    grey = _square(_square(grey, size, numpy.mean), size, numpy.mean)
+    grey = square(square(grey, size, numpy.mean), size, numpy.mean)
     size = round(PAPER_WINDOW * line) | 1
-    return _Page(grey, paper=_square(_square(grey, size, numpy.max), size, numpy.min))
+    return _Page(grey, paper=square(square(grey, size, numpy.max), size, numpy.min))
 
 
 def cleared_page(recognised: dict, raster: Path, to_raster: Matrix) -> numpy.ndarray:

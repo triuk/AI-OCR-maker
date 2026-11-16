@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from fakes import SCRIPTED_USAGE, answer_spots, default_provider, run_and_export
 from layout_pdfs import CROSSING, CROSSING_READING, printed_layout_words, printed_pdf
 from conftest import TOKEN
-from ocrmaker import aireading, regions, settings
+from ocrmaker import aireading, inkgaps, regions, settings
 from ocrmaker.api import create_api
 from ocrmaker.codex import MISSING as CODEX_MISSING
 from ocrmaker.codex import CodexProvider
@@ -62,7 +62,7 @@ class PrintedReading:
         divided = self.workflow.result(self.project_id, "regions").read_json("regions.json")["pages"]
         for page, regions in zip(pages, divided):
             raster = page["raster"]
-            grey = aireading.load_raster(self.workflow.result(self.project_id, raster["step"]).path(raster["file"]))
+            grey = inkgaps.load_grey(self.workflow.result(self.project_id, raster["step"]).path(raster["file"]))
             for region in regions["regions"]:
                 crop = aireading.region_crop(grey, raster, region)
                 if crop.pixels.shape == shown.shape and numpy.array_equal(crop.pixels, shown):

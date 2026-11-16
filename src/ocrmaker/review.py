@@ -39,7 +39,8 @@ Accepting a suggestion stores an ordinary text correction with source "suggestio
 
 Page view (`page_view`): a page's text in reading order, every written word with the OCR word id a
 correction of it takes (`target`) and where its text comes from (`origin`: "ocr" (Local OCR), "ai_reading"
-(an AI reading), "ai" (AI reconstruction), "publisher", "web", "marker", "doubtful" or "manual"), plus the page's region notes (`notes`, as stored in ocrmaker.corrections).
+(an AI reading), "ai" (AI reconstruction), "publisher", "web", "marker", "doubtful" or "manual"), plus the
+page's region notes (`notes`, as stored in ocrmaker.corrections).
 """
 from __future__ import annotations
 

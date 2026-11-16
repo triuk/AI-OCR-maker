@@ -374,7 +374,8 @@ class RegionReader:
                     raise exc
         self.ctx.progress(total, total, f"AI přečetla {total} z {total} oblastí")
         if failed:
-            self.ctx.record("ai_reading_paused", regions=[self._outcome(key, failed.get(key)) for key in self._regions])
+            self.ctx.record("ai_reading_paused",
+                            regions=[self._outcome(key, failed.get(key)) for key in self._regions])
             raise _paused([failed[key] for key in self._futures if key in failed])
         return self.stored | {key: future.result() for key, future in self._futures.items()}
 
@@ -533,7 +534,7 @@ class OcrStep(Step):
                 if ai:
                     # Local OCR is only the measure; the AI reads the regions meanwhile, placed once all are read.
                     ctx.output.write_json(LOCAL_DIR + page_file(page["index"]), recognised)
-                    regions = plan_page_regions(ctx, page, aireading.load_raster(raster_path), layout_regions,
+                    regions = plan_page_regions(ctx, page, inkgaps.load_grey(raster_path), layout_regions,
                                                 recognised, reader)
                     local = _local_summary(recognised, LOCAL_DIR + page_file(page["index"]))
                     planned.append((page, raster_path, regions, local, time.monotonic() - started))
@@ -546,7 +547,7 @@ class OcrStep(Step):
         for page, raster_path, regions, local, seconds in planned:
             ctx.checkpoint()
             started = time.monotonic()
-            recognised = place_page_regions(page, aireading.load_raster(raster_path), regions, readings, taken)
+            recognised = place_page_regions(page, inkgaps.load_grey(raster_path), regions, readings, taken)
             summary = {"index": page["index"], "file": page_file(page["index"]),
                        "words": sum(region["words"] for region in recognised["regions"]),
                        "estimated": sum(region["estimated"] for region in recognised["regions"]),
@@ -592,8 +593,8 @@ class OcrStep(Step):
     def report(self, result: StepResult) -> ReportSection:
         """Under AI reading: how each region was read, with its words, estimated boxes, time and tokens, per page
         and for the document; this run's requests apart from the earlier readings taken over, and the step's
-        wall-clock time apart from the request time summed over parallel requests. Under Local OCR: word count and mean word confidence per page and for the document
-        (weighted by words)."""
+        wall-clock time apart from the request time summed over parallel requests. Under Local OCR: word count and
+        mean word confidence per page and for the document (weighted by words)."""
         recognised = result.read_json(OCR_FILE)
         if recognised.get("method") == AI_READING:
             return _ai_report(result, recognised)

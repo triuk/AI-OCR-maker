@@ -37,9 +37,9 @@ DEFAULTS = {
 }
 MAX_PARALLEL = 12
 
-# Settings stored before a setting existed take these values instead of its default: a project made before AI
-# reading keeps Local OCR.
-EARLIER = {"ai_reading": False}
+# The values a project stored before a setting existed takes for it instead of its default: a project made before
+# AI reading keeps Local OCR.
+OLDER_PROJECT_VALUES = {"ai_reading": False}
 
 
 def _language(value):
@@ -127,7 +127,7 @@ def merged(current: dict, changes: dict) -> dict:
     unknown = sorted(set(changes) - set(VALIDATORS))
     if unknown:
         raise ValueError(f"Neznámé nastavení: {', '.join(unknown)}.")
-    result = DEFAULTS | (EARLIER if current else {}) | current
+    result = DEFAULTS | (OLDER_PROJECT_VALUES if current else {}) | current
     for key, value in changes.items():
         result[key] = VALIDATORS[key](value)
     if result["problem_unreadable_confidence"] > result["problem_doubtful_confidence"]:

@@ -28,7 +28,6 @@ from pathlib import Path
 import numpy
 import pymupdf
 
-from .inkgaps import load_grey
 from .language import LanguageSession, normalized_usage
 from .pages import Matrix, apply_rect, invert, multiply, upright
 from .regions import region_degrees
@@ -107,11 +106,6 @@ class Crop:
     def png(self) -> bytes:
         rows, columns = self.pixels.shape
         return pymupdf.Pixmap(pymupdf.csGRAY, columns, rows, self.pixels.tobytes(), 0).tobytes("png")
-
-
-def load_raster(path: Path) -> numpy.ndarray:
-    """The grey pixels of a working raster."""
-    return load_grey(path)
 
 
 def turned(grey: numpy.ndarray, degrees: int) -> numpy.ndarray:

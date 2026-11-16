@@ -68,10 +68,11 @@ A page file under AI reading adds how each region was read, in the regions' orde
                   "reused": false}],           # true: taken over without a request of this run (StepCache)
      "lines": [...]}
 
-A reused region's "seconds", "usage", "attempts" and "rejected" are those of the requests that read it in an earlier
-run; a page's "reused" sums them apart from the requests of this run. A region off the raster has "attempts" 0, no crop and no words. Lines follow the regions' order, each region's
-lines the AI's order (top to bottom as printed), with "block" and "paragraph" -1 and no "baseline". A word differs
-from Local OCR's: "confidence" is null (never invented), there are no "chars", and it carries
+A reused region's "seconds", "usage", "attempts" and "rejected" are those of the requests that read it in an
+earlier run; a page's "reused" sums them apart from the requests of this run. A region off the raster has
+"attempts" 0, no crop and no words. Lines follow the regions' order, each region's lines the AI's order (top to
+bottom as printed), with "block" and "paragraph" -1 and no "baseline". A word differs from Local OCR's:
+"confidence" is null (never invented), there are no "chars", and it carries
 
     "inferred": false,                         # true: the AI did not see the word clearly (an inferred word)
     "x_height": 4.1,                           # its line's x-height (source page units) from the ink; Layout reads

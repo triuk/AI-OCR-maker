@@ -96,9 +96,9 @@ class PageInk:
         line_px = LINE_PT / 72 * dpi
         raw = grey.astype(numpy.float32)
         size = round(inkgaps.DESCREEN * line_px)
-        smooth = inkgaps._square(inkgaps._square(raw, size, numpy.mean), size, numpy.mean)
+        smooth = inkgaps.square(inkgaps.square(raw, size, numpy.mean), size, numpy.mean)
         size = round(inkgaps.PAPER_WINDOW * line_px) | 1
-        paper = inkgaps._square(inkgaps._square(smooth, size, numpy.max), size, numpy.min)
+        paper = inkgaps.square(inkgaps.square(smooth, size, numpy.max), size, numpy.min)
         self.page = inkgaps.InkPage(smooth, paper=paper)
         self.height, self.width = raw.shape
         self.line_px, self.grey = line_px, raw
@@ -355,7 +355,7 @@ def _place_line(ink: PageInk, hint, texts: list[str], area, blockers) -> dict:
         start, end = runs[k]
         if window[:, start:end].sum() < speck:
             return False
-        return not inkgaps._continues_vertically(ink.page, top, bottom, left + start, left + end, height)
+        return not inkgaps.continues_vertically(ink.page, top, bottom, left + start, left + end, height)
 
     while a > 0 and runs[a][0] - runs[a - 1][1] <= PIECE_REACH * height and joins(a - 1):
         a -= 1
@@ -442,7 +442,7 @@ class _LineInk:
         self.scale, self.height, self.width = ink.scale, ink.height, ink.width
         self.mask, self.raw = ink.mask.copy(), ink.raw.copy()
         self.mask[window] = self.raw[window] = sharp
-        self.page = self  # inkgaps._continues_vertically reads the ink through page.ink
+        self.page = self  # inkgaps.continues_vertically reads the ink through page.ink
 
     def ink(self, top: int, bottom: int, around: int, contrast: float | None = None) -> numpy.ndarray:
         return self.mask[top:bottom]
@@ -463,7 +463,7 @@ def _normalised(ink: PageInk, hint, ground: dict, area) -> _LineInk:
     grey = ink.grey[top:bottom, left:right]
     if ground["inverse"]:
         size = max(round(MIN_LOCAL_MEAN * ink.scale), round(LOCAL_MEAN * ink.line_px))
-        dark = inkgaps._square(grey, size, numpy.mean) < (ink.paper + ink.darkest) / 2
+        dark = inkgaps.square(grey, size, numpy.mean) < (ink.paper + ink.darkest) / 2
         grey = numpy.where(dark, 255.0 - grey, 255.0)
     level = _local_level(ink, hint, area, ground, left, right)
     core = grey[max(0, int(y0) - top):max(1, math.ceil(y1) - top)]

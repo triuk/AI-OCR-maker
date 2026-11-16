@@ -13,8 +13,9 @@ was wrong; fixed), "publisher" (the print itself is wrong; kept as printed, list
 "intended" form) or "none" (the reading was right).
 
 The prompt names who read the page (`instructions`): Local OCR, or the AI reading on a page with AI-read
-regions (ADR 0007), whose spots are its inferred words (signal "inferred", no confidence). ADR 0001 binds both. A reading that names an id not marked, repeats
-one, joins ids that are not neighbours or breaks the schema is rejected on its own (`validate`): its spots
+regions (ADR 0007), whose spots are its inferred words (signal "inferred", no confidence). ADR 0001 binds
+both. A reading that names an id not marked, repeats one, joins ids that are not neighbours or breaks the
+schema is rejected on its own (`validate`): its spots
 stay unresolved, the page's valid readings still count. Only an answer without a list of readings is
 rejected as a whole. A reading that writes a hyphen-broken word whole over the last id of one line and the
 first id of the next is split at the line break first (`split_line_break`); one that gives a box only the
@@ -76,6 +77,7 @@ import pymupdf
 from . import inkgaps
 from .pages import apply_rect, union
 from .problems import EDGE_PUNCTUATION, HYPHENS, UNREADABLE, core
+from .words import AI_READING, LOCAL_OCR
 
 RECONSTRUCT_STEP = "reconstruct"
 # The illegible marker: the whole text of an unreadable word no automatic attempt resolved (GLOSSARY).
@@ -144,30 +146,30 @@ put the form the publisher meant into "intended"; "none" when {reading} is alrea
 
 # The prompt's words for who read the page: Local OCR or an AI reading (ocrmaker.aireading, ADR 0007).
 _READERS = {
-    False: {"text": "the local OCR",
-            "spots": "a word the local OCR could not read reliably: an unreadable word (no text or only part of it, "
-                     "often blurred near the binding or a page edge) or a doubtful reading (read, but implausibly)",
-            "mark": "[[id: local reading]] (an empty reading means no text was recognised)",
-            "reading": "the local reading", "reader": "the local OCR",
-            "right": "a name or a word missing from the dictionary, say", "inferred": ""},
-    True: {"text": "an AI reading (the text an AI model read from the page image)",
-           "spots": "a word of the AI reading that may not be what is printed: a doubtful reading",
-           "mark": "[[id: AI reading]]",
-           "reading": "the AI reading", "reader": "the AI reading",
-           "right": "the AI only guessed it but guessed right, say",
-           "inferred": "- A spot with the signal inferred is a word the AI reading marked as not seen clearly "
-                       "(blurred, faded, in a shadow, cut off), so its reading is partly a guess. That is a reason "
-                       "to look closely, not evidence: read the print, and when it shows the AI reading, give it "
-                       "unchanged with error \"none\" (or \"publisher\" for a misprint).\n"},
+    LOCAL_OCR: {
+        "text": "the local OCR",
+        "spots": "a word the local OCR could not read reliably: an unreadable word (no text or only part of it, "
+                 "often blurred near the binding or a page edge) or a doubtful reading (read, but implausibly)",
+        "mark": "[[id: local reading]] (an empty reading means no text was recognised)",
+        "reading": "the local reading", "reader": "the local OCR",
+        "right": "a name or a word missing from the dictionary, say", "inferred": ""},
+    AI_READING: {
+        "text": "an AI reading (the text an AI model read from the page image)",
+        "spots": "a word of the AI reading that may not be what is printed: a doubtful reading",
+        "mark": "[[id: AI reading]]",
+        "reading": "the AI reading", "reader": "the AI reading",
+        "right": "the AI only guessed it but guessed right, say",
+        "inferred": "- A spot with the signal inferred is a word the AI reading marked as not seen clearly "
+                    "(blurred, faded, in a shadow, cut off), so its reading is partly a guess. That is a reason "
+                    "to look closely, not evidence: read the print, and when it shows the AI reading, give it "
+                    "unchanged with error \"none\" (or \"publisher\" for a misprint).\n"},
 }
 
 
-def instructions(ai_reading: bool) -> str:
-    """The prompt for a page that an AI read (ai_reading) or that Local OCR read; ADR 0001 binds both."""
-    return _PROMPT.format(**_READERS[ai_reading])
+def instructions(method: str) -> str:
+    """The prompt for a page read by `method` (`ocrmaker.words`: Local OCR or AI reading); ADR 0001 binds both."""
+    return _PROMPT.format(**_READERS[method])
 
-
-INSTRUCTIONS = instructions(False)
 
 SCHEMA = {
     "type": "object",
