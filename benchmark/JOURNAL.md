@@ -90,6 +90,45 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-16 ai-reading-local (experiment, issue #33; nothing in the program changed; F4LP and the sonnet witness pass)
+Hypothesis: (1) F4's one background level per line leaves p1-r12's first letters (dark left edge of the grey
+screen) outside their boxes; a level measured along the line fixes it; (2) a text reading by another model (claude
+sonnet medium) catches terra's silent errors at few needless marks. Throwaway `variants.py`, `checks2.py`,
+`read2.py`, `page2.py`, page and notes in `<benchmark dir>/experiments/ai-reading-checks2/`. Stored answers of terra
+high with boxes (first document three runs with the reference, second document one run by eye) and of sonnet medium
+text (first document); six new sonnet medium text requests on the second document (one attempt each, all answered,
+54 s, 22 k tokens).
+Cause (measured first): the level varies (-0.24 to -0.28 of the paper-to-darkest contrast at the left edge; limit
+JOIN_CONTRAST 0.08), but the letters are lost by F4's per-pixel polarity: a pixel whose local mean is darker than the
+page's halfway grey (136) is inverted also on a dark-on-light line, so the screen's dark edge and the bold heading
+are inverted away (first fifth of the first word in F4's mask: 0 of 486 to 726 dark pixels; heading 153 of 5998).
+A local threshold alone does not reach them.
+Fixed before measuring (issue #33; the polarity rule added with the user after the diagnosis on p1-r12): F4L =
+threshold halfway between the local level (median of the strip pixels over inkgaps.PAPER_WINDOW 1.5 hint heights;
+inverse line: of the line itself) and the line's darkest ink; F4P = no pixel inverted on a line that is not inverse
+(inverse lines keep the per-pixel rule); F4LP = both, the candidate; G1 on all. S = ai_reading.witness_flags(terra
+run r, sonnet run r): terra's word is marked for review where sonnet reads otherwise; the text is never replaced.
+Nothing tuned on a number.
+Boxes, first document (runs 1 / 2 / 3): F4LP + G1 equals F4 + G1 in every count (hard 23, control 0 / 0 / 1, p1-r12 0,
+p6-r9 4, bad line boxes 0, right words lost by placing 1 / 0 / 0); G1 reverts no line; boxes differ only in p1-r12
+and p6-r9, where the first letters now lie inside. F4L alone: p1-r12 1 / 1 / 1 (worse); F4P alone equals F4LP in
+counts (not on the page). Second document: p1-r2's two shadow lines are no longer reverted by G1 (F4LP's boxes stay
+in line and region, about A's); p6-r10 and p6-r12 keep tight boxes.
+Witness, first document (hard; control's one error carries an own mark): silent errors caught beyond own marks
+4 / 4 / 6 (left 2 / 1 / 0) against 5 / 5 / 6 for marks or Local OCR; needless added 1 / 2 / 2 (0.09 per 100 words)
+against 117 / 114 / 115 (6.9). Criterion (a third of Local OCR's catches, at most one per 100 words): passes (14 of
+16; 5 over 5613 words). Missed: "Církví" (sonnet reads the same), "přípra-" in run 1. Needless: "Oldich" for
+"Oldřich" (three runs), "Církví" (run 3), a gap "po-". Second document: 9 marks over 509 words, 3 without an own
+mark, exactly the two known silent errors ("nezdařila", "list-" + "kem.").
+Cost of S: one text request per region beside terra's; sonnet medium text 56 k tokens per ten regions against 157 k
+for terra with boxes (first document), 22 k against 78 k (second).
+Verdict (user saw `checks2.html`, 2026-11-16): F4LP better than F4 on p1-r12, comparable elsewhere; kept. S kept as
+the second witness.
+Next: the experimental switch: a project reads its layout regions by AI (terra high with boxes), word boxes from the
+ink (A + background → F4LP + G1), S's disagreements as review marks. First a new ADR on what Local OCR, problem
+detection, read-through and reconstruction do under it (ADR 0005); then a thin slice to the export tried by hand on
+a real document; then a benchmark run on a whole document with its cost.
+
 ### 2026-11-15 ai-reading-checks (experiment, issue #32; nothing in the program changed; guard G1 passes, narrow witness fails)
 Hypothesis: (1) a check of F4's result keeps A where background misfires in the binding shadow without losing F4's
 gain on screens and dark bands; (2) raw Local OCR as a narrow second witness (only confident dictionary words)
