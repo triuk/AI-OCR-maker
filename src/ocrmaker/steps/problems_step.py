@@ -2,7 +2,9 @@
 then lets the AI read each page's text through and flags the words that do not fit (ocrmaker.readthrough).
 
 Neither runs on layout regions an AI read (ocrmaker.aireading): their signals are tuned to Local OCR's
-mistakes. The read-through reads a page as a whole, so it skips a page holding any AI-read region.
+mistakes. The read-through reads a page as a whole, so it skips a page holding any AI-read region. The
+spots of an AI-read region are its inferred words, each a doubtful reading with the signal "inferred"
+(`problems.inferred_spots`); no other word there is a spot.
 
 Without an AI provider the read-through is skipped (AI reconstruction warns about the missing AI where it
 matters, at the spots it cannot resolve); an invalid answer leaves the page with
@@ -20,11 +22,11 @@ and one page file per page, `pages/page-0001.json`, listing its problem spots in
 and word order:
 
     {"index": 0,
-     "spots": [{"id": "p1-e1",                # the word id in the Local OCR result (ocrmaker.words)
+     "spots": [{"id": "p1-e1",                # the word id in the OCR result (ocrmaker.words)
                 "kind": "unreadable",          # "unreadable" (unreadable word) or "doubtful" (doubtful reading)
                 "signals": ["empty"],          # why it was flagged, see ocrmaker.problems
-                "text": "",                    # the local reading: "" for an empty word box, else a hint
-                "confidence": 0.0,             # Tesseract's word confidence, 0-100
+                "text": "",                    # the reading: "" for an empty word box, else a hint
+                "confidence": 0.0,             # Tesseract's word confidence, 0-100; null for an AI-read word
                 "bbox": [x0, y0, x1, y1],      # the word box, source page coordinates
                 "line": "p1-l1",               # the id of the word's line
                 "note": "..."}],               # signal "context" only: the read-through's reason
@@ -43,11 +45,11 @@ from .. import edgeband, hunspell, readthrough
 from ..language import PageRequests, request_fields
 from ..layout import LAYOUT_STEP, read_layout_page
 from ..pages import PREPARED_STEP, read_pages
-from ..problems import DOUBTFUL, KINDS, THRESHOLDS, UNREADABLE, detect
+from ..problems import DOUBTFUL, KINDS, THRESHOLDS, UNREADABLE, detect, inferred_spots
 from ..reading_order import ORDER_FILE, ORDER_STEP
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..wording import on_pages
-from ..words import OCR_STEP, ai_read_regions, page_file, read_page
+from ..words import OCR_STEP, ai_read_regions, page_file, page_words, read_page
 
 PROBLEMS_FILE = "problems.json"
 
@@ -93,12 +95,12 @@ class ProblemsStep(Step):
             ctx.checkpoint()
             ctx.progress(page["index"], len(pages), f"Stránka {page['index'] + 1} z {len(pages)}")
             started = time.monotonic()
-            recognised = read_page(ocr, page["index"]) or {"index": page["index"], "lines": []}
+            whole = read_page(ocr, page["index"]) or {"index": page["index"], "lines": []}
             # The local signals and the read-through are tuned to Local OCR's mistakes: they skip AI-read regions,
-            # and the read-through (which reads the page as a whole) skips a page holding any.
-            ai_read = ai_read_regions(recognised)
-            recognised = {**recognised, "lines": [line for line in recognised["lines"]
-                                                  if line.get("region") not in ai_read]}
+            # and the read-through (which reads the page as a whole) skips a page holding any. There the spots
+            # are the inferred words.
+            ai_read = ai_read_regions(whole)
+            recognised = {**whole, "lines": [line for line in whole["lines"] if line.get("region") not in ai_read]}
             raster = page["raster"]
             band = edgeband.band_words(recognised, ctx.result(raster["step"]).path(raster["file"]),
                                        raster["to_raster"]) if recognised["lines"] else set()
@@ -109,6 +111,8 @@ class ProblemsStep(Step):
             articles = (order_pages.get(page["index"]) or {}).get("articles")
             if ai_read:
                 readthrough = {"request": None, "rejected": None, "ignored": []}
+                order = {word["id"]: number for number, word in enumerate(page_words(whole))}
+                spots = sorted(spots + inferred_spots(whole, ai_read), key=lambda spot: order[spot["id"]])
             else:
                 spots, readthrough = self._read_through(ctx, ai, recognised, layout, articles, spots)
             if readthrough["rejected"]:
