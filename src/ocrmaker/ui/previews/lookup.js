@@ -49,7 +49,7 @@
   function draw(layer, overlay, host) {
     for (const word of overlay.words) {
       const status = STATUSES[statusOf(word)];
-      const lines = [`${status.label}: ${quoted(word.text)}`, `Místní čtení: ${quoted(word.hint)}`];
+      const lines = [`${status.label}: ${quoted(word.text)}`, `Původní čtení: ${quoted(word.hint)}`];
       if (word.status === "web") lines.push(`Důvěra: ${percent(word.confidence)}`);
       else {
         lines.push(OUTCOMES[word.outcome] || word.outcome);

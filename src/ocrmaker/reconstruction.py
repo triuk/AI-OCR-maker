@@ -8,9 +8,12 @@ the whole paragraph when the spots are dense (`crop_ranges`).
 
 The answer lists readings. A reading covers one or more marked ids and gives the printed words for them: one
 word for one id, one word for several ids (the boxes are merged), several words for one id (the box is
-split). It has a confidence (0-100), a short reasoning, and an error kind: "recognition" (local OCR misread
-it; fixed), "publisher" (the print itself is wrong; kept as printed, listed in the report, with the
-"intended" form) or "none" (the local reading was right). A reading that names an id not marked, repeats
+split). It has a confidence (0-100), a short reasoning, and an error kind: "recognition" (the page's reading
+was wrong; fixed), "publisher" (the print itself is wrong; kept as printed, listed in the report, with the
+"intended" form) or "none" (the reading was right).
+
+The prompt names who read the page (`instructions`): Local OCR, or the AI reading on a page with AI-read
+regions (ADR 0007), whose spots are its inferred words (signal "inferred", no confidence). ADR 0001 binds both. A reading that names an id not marked, repeats
 one, joins ids that are not neighbours or breaks the schema is rejected on its own (`validate`): its spots
 stay unresolved, the page's valid readings still count. Only an answer without a list of readings is
 rejected as a whole. A reading that writes a hyphen-broken word whole over the last id of one line and the
@@ -98,15 +101,13 @@ OUTLINE_COLOUR = (220, 30, 30)
 # (blurred ink spreads), but never into the line's other words.
 MEASURE_MARGIN = 0.3
 
-INSTRUCTIONS = """\
-You reconstruct problem spots in the local OCR of a scanned printed page (a newsletter, magazine or book, \
-usually Czech). A problem spot is a word the local OCR could not read reliably: an unreadable word (no text \
-or only part of it, often blurred near the binding or a page edge) or a doubtful reading (read, but \
-implausibly). Your task is a faithful transcription: give the text exactly as it is printed.
+_PROMPT = """\
+You reconstruct problem spots in {text} of a scanned printed page (a newsletter, magazine or book, \
+usually Czech). A problem spot is {spots}. Your task is a faithful transcription: give the text exactly as \
+it is printed.
 
 The data lists the spots and, for each paragraph holding spots, the paragraph's full text in which every \
-spot is marked as [[id: local reading]] (an empty reading means no text was recognised), the text around \
-it, and image crops of the page. Each crop lists the spots it shows; they are outlined in red, in reading \
+spot is marked as {mark}, the text around it, and image crops of the page. Each crop lists the spots it shows; they are outlined in red, in reading \
 order (line by line, left to right). Read the print there.
 
 Rules:
@@ -128,18 +129,45 @@ only: "panou", never "kopanou". A spot with the signal joins_next_line is such a
 separate words there, give the word as printed.
 - A spot with the signal context was read clearly, but a proofreading of the text found that it does not \
 fit its sentence; its note says why. That is a reason to look closely, not evidence: read the print, and \
-when it shows the local reading, give it unchanged with error "none" (or "publisher" for a misprint).
-- Usually one id is one word. If the local OCR split one printed word into several marked boxes, give one \
+when it shows {reading}, give it unchanged with error "none" (or "publisher" for a misprint).
+{inferred}- Usually one id is one word. If {reader} split one printed word into several marked boxes, give one \
 reading with all of those ids (consecutive in one line) and one word. If one marked box holds several \
 printed words, give one reading with that id and the words in order.
 - confidence: 0 to 100, how sure you are that the words are what is printed. Use the print as evidence \
 first, the context second; when the print does not show the word, say so with a low confidence.
-- error: "recognition" when the local reading is wrong or missing and you fixed it; "publisher" when the \
+- error: "recognition" when {reading} is wrong or missing and you fixed it; "publisher" when the \
 print itself contains a mistake (a typo of the publisher): then give the words exactly as misprinted and \
-put the form the publisher meant into "intended"; "none" when the local reading is already right (a name \
-or a word missing from the dictionary, say). "intended" is null unless the error is "publisher".
+put the form the publisher meant into "intended"; "none" when {reading} is already right ({right}). \
+"intended" is null unless the error is "publisher".
 - reasoning: one short sentence.
 - Leave out a spot you cannot read at all rather than guess. Answer only with JSON matching the schema."""
+
+# The prompt's words for who read the page: Local OCR or an AI reading (ocrmaker.aireading, ADR 0007).
+_READERS = {
+    False: {"text": "the local OCR",
+            "spots": "a word the local OCR could not read reliably: an unreadable word (no text or only part of it, "
+                     "often blurred near the binding or a page edge) or a doubtful reading (read, but implausibly)",
+            "mark": "[[id: local reading]] (an empty reading means no text was recognised)",
+            "reading": "the local reading", "reader": "the local OCR",
+            "right": "a name or a word missing from the dictionary, say", "inferred": ""},
+    True: {"text": "an AI reading (the text an AI model read from the page image)",
+           "spots": "a word of the AI reading that may not be what is printed: a doubtful reading",
+           "mark": "[[id: AI reading]]",
+           "reading": "the AI reading", "reader": "the AI reading",
+           "right": "the AI only guessed it but guessed right, say",
+           "inferred": "- A spot with the signal inferred is a word the AI reading marked as not seen clearly "
+                       "(blurred, faded, in a shadow, cut off), so its reading is partly a guess. That is a reason "
+                       "to look closely, not evidence: read the print, and when it shows the AI reading, give it "
+                       "unchanged with error \"none\" (or \"publisher\" for a misprint).\n"},
+}
+
+
+def instructions(ai_reading: bool) -> str:
+    """The prompt for a page that an AI read (ai_reading) or that Local OCR read; ADR 0001 binds both."""
+    return _PROMPT.format(**_READERS[ai_reading])
+
+
+INSTRUCTIONS = instructions(False)
 
 SCHEMA = {
     "type": "object",

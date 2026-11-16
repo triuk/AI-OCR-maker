@@ -20,7 +20,7 @@ from ..reading_order import ORDER_FILE, ORDER_STEP
 from ..reconstruction import ACCEPTED, PUBLISHER_ERROR, UNRESOLVED
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..transcription import MARKER
-from ..words import OCR_STEP, page_file, read_page
+from ..words import OCR_STEP, ai_read_regions, page_file, read_page
 from ..wording import on_pages
 
 PROBLEMS_STEP = "problems"
@@ -62,8 +62,8 @@ class ReconstructStep(Step):
                 prepared = self._prepare(ctx, page, recognised, layout, articles, spots)
                 readings = []
                 answer, entry["rejected"] = ai.ask(lambda: ctx.language.ask(
-                    rules.INSTRUCTIONS, prepared["data"], schema=rules.SCHEMA, images=prepared["images"],
-                    purpose=rules.PURPOSE))
+                    rules.instructions(bool(ai_read_regions(recognised))), prepared["data"], schema=rules.SCHEMA,
+                    images=prepared["images"], purpose=rules.PURPOSE))
                 if answer is not None:
                     entry["request"] = answer.request
                     try:

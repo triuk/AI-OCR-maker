@@ -11,8 +11,8 @@
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
   // Which step's overlay each mode draws.
   const MODE_STEPS = {layout: "layout", order: "order", confidence: "ocr"};
-  const ORIGINS = {ocr: "lokální OCR", ai: "AI rekonstrukce", publisher: "chyba v tisku (ponecháno)",
-                   web: "dohledáno na webu", get marker() { return window.ocrmaker.marker; },
+  const ORIGINS = {ocr: "lokální OCR", ai_reading: "AI čtení", ai: "AI rekonstrukce",
+                   publisher: "chyba v tisku (ponecháno)", web: "dohledáno na webu", get marker() { return window.ocrmaker.marker; },
                    doubtful: "pochybné čtení (ponecháno)", manual: "ruční oprava"};
   const BANDS = [[90, "ocr-high"], [75, "ocr-good"], [50, "ocr-low"], [0, "ocr-poor"]];
   const LEGENDS = {
@@ -27,6 +27,8 @@
                        {label: "pochybné čtení", cls: "review-doubtful"}, {label: "ruční oprava", cls: "review-manual"},
                        {label: "poznámka", cls: "review-note"}];
   const MATCHES = {reading: "podobné částečné čtení", context: "stejný kontext"};
+  // Why an item of an AI reading was flagged (its problem detection signals).
+  const REASONS = {inferred: "AI neviděla jasně"};
   const percent = value => (value == null ? "–" : `${Math.round(value)} %`);
   // A word's confidence for a tooltip; an AI-read word has none (null) and shows nothing.
   const trust = value => (value == null ? "" : ` · důvěra ${percent(value)}`);
@@ -206,6 +208,7 @@
       const markers = items.filter(entry => entry.kind === "marker").length;
       const doubtful = items.filter(entry => entry.kind === "doubtful").length;
       const suggestion = item.suggestion;
+      const reasons = (item.signals || []).map(signal => REASONS[signal]).filter(Boolean).join(", ");
       panel.innerHTML = `${filter}<div class="queue-nav">${items.map((entry, index) =>
           `<button type="button" class="queue-chip ${entry.kind === "marker" ? "" : esc(entry.kind)} ${entry.correction ? "corrected" : ""} ${entry.suggestion ? "suggested" : ""} ${index === state.position ? "selected" : ""}"
              data-item="${index}" title="Strana ${entry.page + 1}: ${esc(entry.correction || entry.kind === "reconstruction" ? entry.text : quoted(entry.hint))}${entry.suggestion ? ` · návrh ${esc(quoted(entry.suggestion.text))}` : ""}">${index + 1}</button>`).join("")}</div>
@@ -214,7 +217,8 @@
           <img class="queue-crop" alt="Výřez skenu s vyznačeným místem" src="${esc(apiUrl(`${base}/review/pages/${item.page}/crop/${encodeURIComponent(item.id)}`))}">
           <p class="queue-context">${item.context.before ? `…${esc(item.context.before)} ` : ""}<mark>${esc(item.text || "∅")}</mark>${item.context.after ? ` ${esc(item.context.after)}…` : ""}</p>
           <dl class="queue-facts">
-            <dt>${checking || kept ? "Čtení lokálního OCR" : "Částečné čtení"}</dt><dd>${esc(quoted(item.hint))}</dd>
+            <dt>${item.method === "ai_reading" ? "AI čtení" : checking || kept ? "Čtení lokálního OCR" : "Částečné čtení"}</dt><dd>${esc(quoted(item.hint))}</dd>
+            ${reasons ? `<dt>Důvod</dt><dd>${esc(reasons)}</dd>` : ""}
             ${checking ? `<dt>Zapsáno</dt><dd>${esc(quoted(item.text))} · ${esc(ORIGINS[item.source === "web" ? "web" : item.status === "publisher_error" ? "publisher" : "ai"])} · důvěra ${percent(item.confidence)}</dd>`
               : `<dt>Návrh AI</dt><dd>${item.candidate ? `${esc(quoted(item.candidate))} · důvěra ${percent(item.confidence)}
               <button type="button" class="link" data-use="candidate">Použít</button>` : "bez návrhu"}</dd>`}

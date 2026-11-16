@@ -1,7 +1,7 @@
 "use strict";
 // AI reconstruction step preview: the words AI filled in, coloured by outcome, with the AI's confidence on
 // hover: accepted reconstructions, publisher errors kept as printed, and unresolved spots: unreadable words
-// that got the illegible marker and doubtful readings kept as read (with the local reading and the AI's
+// that got the illegible marker and doubtful readings kept as read (with the original reading and the AI's
 // candidate).
 (function () {
   const {pageViewer, box} = window.ocrmaker;
@@ -37,7 +37,7 @@
     for (const word of overlay.words) {
       const status = STATUSES[statusOf(word)];
       const lines = [`${status.label}: ${quoted(word.text)}`, `Důvěra AI: ${percent(word.confidence)}`,
-                     `Místní čtení: ${quoted(word.hint)}`];
+                     `Původní čtení: ${quoted(word.hint)}`];
       if (word.status === "unresolved") {
         if (word.candidate) lines.push(`Návrh AI: ${quoted(word.candidate)}`);
         lines.push(REASONS[word.reason] || word.reason);
