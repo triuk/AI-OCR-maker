@@ -257,10 +257,12 @@ def read_page_regions(ctx: StepContext, page: dict, grey: numpy.ndarray, layout_
         try:
             reading = aireading.read_region(ctx.language, ctx.output.path(name), crop.size)
         except aireading.Malformed as exc:
-            raise StepError(f"AI vrátila čtení oblasti {region['id']} v chybném tvaru ({exc}).") from exc
+            ctx.record("ai_reading_rejected", region=region["id"], reason=str(exc))
+            raise StepError(f"AI vrátila čtení oblasti {region['id']} v chybném tvaru. Spusťte krok znovu.") from exc
         except LanguageError as exc:
             if exc.code == INVALID_OUTPUT:
-                raise StepError(f"AI vrátila čtení oblasti {region['id']}, které není platný JSON.") from exc
+                raise StepError(f"AI vrátila čtení oblasti {region['id']}, které není platný JSON. "
+                                "Spusťte krok znovu.") from exc
             raise
         if crop.degrees not in inks:
             inks[crop.degrees] = inkplacement.PageInk(aireading.turned(grey, crop.degrees), dpi)

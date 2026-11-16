@@ -33,13 +33,16 @@ class PrintedReading:
 
     Each word box is shifted right by `shift` of its width and made `grow` taller, as the AI's own boxes are too
     imprecise to use. inferred: printed words (texts) the AI marks as not seen clearly. extra: lines of (text, box in
-    source page coordinates) read where nothing is printed. The region is told from the crop's pixels.
+    source page coordinates) read where nothing is printed. slip: a function making the answer into what the AI
+    sent instead. The region is told from the crop's pixels.
     """
 
-    def __init__(self, workflow: Workflow, printed, *, inferred=(), extra=(), shift: float = 0.25, grow: float = 0.3):
+    def __init__(self, workflow: Workflow, printed, *, inferred=(), extra=(), shift: float = 0.25, grow: float = 0.3,
+                 slip=None):
         self.workflow, self.printed = workflow, printed
         self.inferred, self.extra = set(inferred), list(extra)
         self.shift, self.grow = shift, grow
+        self.slip = slip or (lambda answer: answer)
         self.project_id = None
 
     def _region(self, image: bytes):
@@ -78,7 +81,7 @@ class PrintedReading:
                                  "bbox": [round(a + self.shift * width, 1), round(b - self.grow * height / 2, 1),
                                           round(c + self.shift * width, 1), round(d + self.grow * height / 2, 1)]})
             answer.append({"words": answered})
-        return {"lines": answer}
+        return self.slip({"lines": answer})
 
 
 def ai_project(tmp_path, pdf, *, provider=None, printed=None, **reading_options):
@@ -298,3 +301,35 @@ def test_a_turned_region_is_read_upright_and_its_word_boxes_lie_on_the_printed_i
     assert [word["text"] for word in turned] == SIDE[2].words
     ink = dict(printed[-len(SIDE[2].words):])
     assert [word["text"] for word in turned if not on_ink(word["bbox"], ink[word["text"]])] == []
+
+
+def joined_first_words(answer):
+    """The AI's slip: the first two words of the first line given as one word with a space, over both boxes."""
+    words = answer["lines"][0]["words"]
+    first, second = words[:2]
+    joined = {"text": f"{first['text']} {second['text']}", "inferred": False,
+              "bbox": [first["bbox"][0], first["bbox"][1], second["bbox"][2], second["bbox"][3]]}
+    answer["lines"][0]["words"] = [joined, *words[2:]]
+    return answer
+
+
+def test_a_word_answered_with_a_space_becomes_two_words_each_on_its_ink(tmp_path, binding_pdf):
+    workflow, project_id, _ = ai_project(tmp_path, binding_pdf, slip=joined_first_words)
+
+    run_and_export(workflow, project_id)
+
+    printed = printed_words(BINDING_TEXT)
+    exported = exported_words(workflow, project_id)
+    assert [text for text, _ in exported] == [text for text, _ in printed]
+    assert [text for (text, box), (_, ink) in zip(exported[:2], printed) if not on_ink(box, ink)] == []
+
+
+def test_an_answer_without_the_reading_form_fails_the_step_naming_the_region(tmp_path, binding_pdf):
+    workflow, project_id, _ = ai_project(tmp_path, binding_pdf, slip=lambda answer: {"lines": [{"words": [
+        {"text": "Obecní", "inferred": False, "bbox": [1, 2, 3]}]}]})
+
+    project = workflow.run(project_id)
+
+    ocr = step(project, "ocr")
+    assert ocr["state"] == "failed"
+    assert ocr["message"].startswith("AI vrátila čtení oblasti p1-r1 v chybném tvaru")
