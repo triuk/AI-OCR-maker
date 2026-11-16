@@ -60,6 +60,34 @@ class StepOutput(StepResult):
         self.write_json(_overlay_name(page), data)
 
 
+class StepCache:
+    """A step's own store of costly results it takes over on a later run, kept at project level by key (a short
+    hex digest the step computes from everything the result depends on). It outlives the step's result: a rerun,
+    a layout edit or a failed run keeps it; only a forced fresh rerun of the step (`Step.fresh_rerun`) empties it,
+    and the project's deletion removes it. Safe to use from several threads; each entry is written atomically."""
+
+    def __init__(self, directory: Path | None):
+        self.directory = directory
+
+    def _path(self, key: str) -> Path | None:
+        if not (isinstance(key, str) and 0 < len(key) <= 128 and key.isascii() and key.isalnum()):
+            raise ValueError(f"Invalid cache key: {key!r}")
+        return None if self.directory is None else self.directory / f"{key}.json"
+
+    def get(self, key: str):
+        """The stored entry, None when there is none."""
+        path = self._path(key)
+        try:
+            return None if path is None else json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+
+    def put(self, key: str, data) -> None:
+        path = self._path(key)
+        if path is not None:
+            write_json_atomic(path, data)
+
+
 class StepContext:
     """Everything a step may use. Steps exchange data only through results, never through each other."""
 
@@ -68,7 +96,7 @@ class StepContext:
                  progress: Callable[[int, int, str], None], stopped: Callable[[], bool], record: Callable[..., None],
                  source_name: str = "source.pdf", corrections: Callable[[], list] | None = None,
                  previous: Callable[[], StepResult | None] | None = None,
-                 layout_review: Callable[[], dict] | None = None):
+                 layout_review: Callable[[], dict] | None = None, cache: StepCache | None = None):
         self.step_id = step_id
         self.project_id = project_id
         self.run_id = run_id
@@ -82,6 +110,8 @@ class StepContext:
         # The language provider for AI requests; steps never know which AI answers (ADR 0002).
         self.language = language
         self.warnings: list[str] = []
+        # The step's project-level store of results kept across its runs (StepCache); without a project, none.
+        self.cache = cache or StepCache(None)
         self._results = results
         self._progress = progress
         self._stopped = stopped
@@ -136,6 +166,9 @@ class Step:
     """Base class of a step implementation; subclasses set `id` and implement `run`."""
 
     id: str = ""
+    # A step that takes results over from its StepCache: the Czech label of the step preview's forced fresh rerun,
+    # which empties the cache first. None for a step without one.
+    fresh_rerun: str | None = None
     # Later steps whose committed results the step preview also shows (see `preview`).
     preview_reads: tuple[str, ...] = ()
 

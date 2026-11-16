@@ -98,6 +98,8 @@
         <legend>Čtení textu</legend>
         <label class="check"><input id="settingsAiReading" type="checkbox"> Číst text oblastí pomocí AI</label>
         <p class="hint">Každou oblast rozvržení přečte AI (Codex gpt-6.1-terra) a rámečky slov se najdou v tisku. Lokální OCR oblasti čte dál, ale jen jako míru úplnosti. Vypnuté: text je z lokálního OCR jako dřív.</p>
+        <label>Souběžná AI čtení<input id="settingsAiParallel" type="number" min="1" max="12" step="1"></label>
+        <p class="hint">Kolik oblastí čte AI najednou (1 až 12). Víc je rychlejší; při narážení na limity předplatného ubrat. Oblast, jejíž výřez se od minulého čtení nezměnil, se znovu nečte.</p>
       </fieldset>
       <fieldset class="ai-settings">
         <legend>Rozvržení</legend>

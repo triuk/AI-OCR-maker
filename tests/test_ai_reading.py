@@ -5,13 +5,19 @@ truth of the region it is shown, with word boxes as imprecise as an AI's; ink pl
 """
 from __future__ import annotations
 
+import threading
+import time
+
 import numpy
 import pymupdf
 import pytest
+from fastapi.testclient import TestClient
 
 from fakes import SCRIPTED_USAGE, default_provider, run_and_export
 from layout_pdfs import CROSSING, CROSSING_READING, printed_layout_words, printed_pdf
+from conftest import TOKEN
 from ocrmaker import aireading, regions, settings
+from ocrmaker.api import create_api
 from ocrmaker.codex import MISSING as CODEX_MISSING
 from ocrmaker.codex import CodexProvider
 from ocrmaker.pages import PREPARED_STEP, apply_rect, invert, read_pages
@@ -84,16 +90,20 @@ class PrintedReading:
         return self.slip({"lines": answer})
 
 
-def ai_project(tmp_path, pdf, *, provider=None, printed=None, **reading_options):
+def ai_project(tmp_path, pdf, *, provider=None, printed=None, steps=None, settings=None, answer=None,
+               **reading_options):
     """A project with AI reading on, its reading scripted by PrintedReading over `printed` (by default
-    printed_words(BINDING_TEXT))."""
+    printed_words(BINDING_TEXT)); `answer(request, reading)` stands in for the reading when given. `steps` limits
+    the workflow to these step ids; `settings` are the project's further settings."""
     provider = provider or default_provider()
-    workflow = Workflow(ProjectStore(tmp_path / "library"), language=provider)
+    shipped = implementations()
+    workflow = Workflow(ProjectStore(tmp_path / "library"), language=provider,
+                        steps=None if steps is None else {step_id: shipped[step_id] for step_id in steps})
     project = workflow.create(pdf)
-    workflow.update_settings(project["id"], {"ai_reading": True})
+    workflow.update_settings(project["id"], {"ai_reading": True, **(settings or {})})
     reading = PrintedReading(workflow, printed or printed_words(BINDING_TEXT), **reading_options)
     reading.project_id = project["id"]
-    provider.on(PURPOSE, reading)
+    provider.on(PURPOSE, reading if answer is None else lambda request: answer(request, reading))
     return workflow, project["id"], provider
 
 
@@ -333,3 +343,150 @@ def test_an_answer_without_the_reading_form_fails_the_step_naming_the_region(tmp
     ocr = step(project, "ocr")
     assert ocr["state"] == "failed"
     assert ocr["message"].startswith("AI vrátila čtení oblasti p1-r1 v chybném tvaru")
+
+
+def test_the_number_of_concurrent_readings_is_validated_and_offered_in_the_project_settings(client, source_pdf):
+    project = upload(client, source_pdf).json()
+    url = f"/api/projects/{project['id']}/settings"
+
+    assert project["settings"]["ai_reading_parallel"] == 4
+    assert client.put(url, json={"ai_reading_parallel": 12}).json()["settings"]["ai_reading_parallel"] == 12
+    assert client.put(url, json={"ai_reading_parallel": 1}).json()["settings"]["ai_reading_parallel"] == 1
+    for wrong in (0, 13, 2.5, True, "4"):
+        refused = client.put(url, json={"ai_reading_parallel": wrong})
+        assert (refused.status_code, refused.json()["detail"]) == (
+            422, "Souběžná AI čtení musí být celé číslo od 1 do 12."), wrong
+    page = client.get("/").text + client.get("/app.js").text
+    assert 'id="settingsAiParallel"' in page and 'ai_reading_parallel: Number($("settingsAiParallel").value)' in page
+
+
+class InFlight:
+    """A reading model that is slow to answer and counts the requests it answers at once."""
+
+    def __init__(self, seconds: float = 0.4):
+        self.seconds = seconds
+        self.now = self.most = 0
+        self._lock = threading.Lock()
+
+    def __call__(self, request, reading):
+        with self._lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+        try:
+            time.sleep(self.seconds)
+            return reading(request)
+        finally:
+            with self._lock:
+                self.now -= 1
+
+
+@pytest.fixture(scope="module")
+def crossing_pdf(tmp_path_factory):
+    """A page of four layout regions (two articles of two regions each)."""
+    return printed_pdf(tmp_path_factory.mktemp("crossing") / "zpravodaj-2000-05.pdf", [CROSSING])
+
+
+def crossing_project(tmp_path, pdf, **options):
+    provider = default_provider().on(regions.PURPOSE, READING)
+    return ai_project(tmp_path, pdf, provider=provider, printed=printed_layout_words(CROSSING), steps=LOCAL,
+                      **options)
+
+
+def test_with_the_setting_at_n_at_most_n_regions_are_read_at_once(tmp_path, crossing_pdf):
+    in_flight = InFlight()
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=in_flight,
+                                                      settings={"ai_reading_parallel": 2})
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 4
+    assert in_flight.most == 2
+
+
+def read_words(workflow, project_id, page: int = 0) -> list[tuple]:
+    """The words of the step's result for a page: text, box, inferred mark and the reason of an estimated box."""
+    recognised = workflow.result(project_id, "ocr").read_json(page_file(page))
+    return [(word["text"], word["bbox"], word["inferred"], word.get("estimated"))
+            for line in recognised["lines"] for word in line["words"]]
+
+
+def reused(workflow, project_id, page: int = 0) -> dict[str, bool]:
+    return {region["id"]: region["reused"] for region in workflow.overlay(project_id, "ocr", page)["regions"]}
+
+
+def test_a_rerun_with_unchanged_regions_sends_no_reading_request_and_gives_the_same_result(tmp_path, binding_pdf):
+    workflow, project_id, provider = ai_project(tmp_path, binding_pdf, steps=LOCAL)
+    workflow.run(project_id)
+    first = read_words(workflow, project_id)
+
+    project = workflow.rerun(project_id, "ocr")
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 1
+    assert first and read_words(workflow, project_id) == first
+    assert reused(workflow, project_id) == {"p1-r1": True}
+    assert "| 1 | p1-r1 | AI reading (codex gpt-6.1-terra, high), reused |" in workflow.report_summary(project_id)
+
+
+def test_after_a_change_to_one_pages_layout_only_its_changed_region_is_read_again(tmp_path):
+    pdf = printed_pdf(tmp_path / "zpravodaj-2000-05.pdf", [CROSSING, CROSSING])
+    workflow, project_id, provider = crossing_project(tmp_path, pdf)
+    workflow.run(project_id)
+    before = len(provider.requests_for(PURPOSE))
+    parts = workflow.layout(project_id)["pages"][1]["parts"]
+    parts[1]["regions"][1]["box"] = [value + delta for value, delta in zip(parts[1]["regions"][1]["box"],
+                                                                           (-10, -10, 10, 10))]
+    workflow.edit_layout(project_id, 1, parts)
+
+    project = workflow.approve_layout(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == before + 1
+    assert reused(workflow, project_id, 0) == {"p1-r1": True, "p1-r2": True, "p1-r3": True, "p1-r4": True}
+    assert reused(workflow, project_id, 1) == {"p2-r1": True, "p2-r2": True, "p2-r3": True, "p2-r4": False}
+    printed = [text for text, _ in printed_layout_words(CROSSING)]
+    assert sorted(text for text, *_ in read_words(workflow, project_id, 1)) == sorted(printed)
+
+
+def test_the_forced_fresh_reading_from_the_step_preview_reads_every_region_again(tmp_path, crossing_pdf):
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf)
+    workflow.run(project_id)
+    first = read_words(workflow, project_id)
+    with TestClient(create_api(workflow, token=TOKEN), headers={"X-Ocrmaker-Token": TOKEN}) as client:
+        ocr = next(entry for entry in client.get("/api/projects").json()["projects"][0]["steps"]
+                   if entry["id"] == "ocr")
+        assert ocr["fresh_rerun"] == "Přečíst vše znovu"
+        assert "data-fresh-rerun" in client.get("/app.js").text
+
+        started = client.post(f"/api/projects/{project_id}/steps/ocr/rerun", json={"fresh": True})
+        workflow.wait(project_id)
+
+    assert started.status_code == 202
+    assert step(workflow.get(project_id), "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 8
+    assert set(reused(workflow, project_id).values()) == {False}
+    assert read_words(workflow, project_id) == first
+    workflow.rerun(project_id, "ocr")
+    assert len(provider.requests_for(PURPOSE)) == 8
+
+
+def test_a_failed_region_does_not_lose_the_readings_of_the_others_and_a_new_run_reads_only_it(tmp_path, crossing_pdf):
+    broken = {"p1-r2"}
+
+    def answer(request, reading):
+        region, _ = reading._region(request.images[0])
+        return {"lines": [{"words": [{"text": "x"}]}]} if region["id"] in broken else reading(request)
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=answer)
+
+    project = workflow.run(project_id)
+    assert step(project, "ocr")["state"] == "failed"
+    assert step(project, "ocr")["message"].startswith("AI vrátila čtení oblasti p1-r2 v chybném tvaru")
+    assert len(provider.requests_for(PURPOSE)) == 4
+    broken.clear()
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 5
+    assert reused(workflow, project_id) == {"p1-r1": True, "p1-r2": False, "p1-r3": True, "p1-r4": True}

@@ -25,7 +25,7 @@ from .pages import PAGES_STEP, PREPARED_STEP, read_pages
 from .regions import REGIONS_FILE, REGIONS_STEP
 from .steps.export_step import OUTPUTS
 from .pdf import inspect_source
-from .step import Step, StepContext, StepOutput, StepResult
+from .step import Step, StepCache, StepContext, StepOutput, StepResult
 from .steps import DEFINITIONS, STEP_IDS, STEPS, StepDefinition, implementations
 from .store import ProjectStore, now
 
@@ -136,13 +136,15 @@ class Workflow:
         """Run manual review's closing work and every step after it (Export), always anew."""
         return self._operate(project_id, lambda: self._plan_export(project_id), operation="export")
 
-    def rerun(self, project_id: str, step_id: str, *, discard_corrections: int | None = None) -> dict:
+    def rerun(self, project_id: str, step_id: str, *, discard_corrections: int | None = None,
+              fresh: bool = False) -> dict:
         """Invalidate a step and every later step, then run again from it.
 
         If manual corrections would be discarded, their count must be passed as discard_corrections,
-        otherwise ConfirmationRequired is raised and nothing changes.
+        otherwise ConfirmationRequired is raised and nothing changes. fresh (the forced fresh rerun of a step with
+        `Step.fresh_rerun`) also empties the step's cache, so it takes nothing over from earlier runs.
         """
-        return self._operate(project_id, lambda: self._plan_rerun(project_id, step_id, discard_corrections),
+        return self._operate(project_id, lambda: self._plan_rerun(project_id, step_id, discard_corrections, fresh),
                              operation="rerun")
 
     def remove_text_layer(self, project_id: str) -> dict:
@@ -166,7 +168,7 @@ class Workflow:
                              operation="layout_approval")
 
     def start(self, project_id: str, operation: str = "run", **options) -> dict:
-        """Start run, export, rerun (with step_id, discard_corrections), remove_text_layer, layout_round or
+        """Start run, export, rerun (with step_id, discard_corrections, fresh), remove_text_layer, layout_round or
         layout_approval in the background.
 
         Refusals (a run in progress, a needed confirmation, nothing to run) are raised here, synchronously.
@@ -500,8 +502,8 @@ class Workflow:
             raise ValueError("Export zatím není k dispozici.")
         return lambda run_id, stop: self._run_sequence(project_id, run_id, stop, STEPS[FIRST_MANUAL:])
 
-    def _plan_rerun(self, project_id: str, step_id: str,
-                    discard_corrections: int | None = None) -> Callable[[str, threading.Event], None]:
+    def _plan_rerun(self, project_id: str, step_id: str, discard_corrections: int | None = None,
+                    fresh: bool = False) -> Callable[[str, threading.Event], None]:
         index = self._step_index(step_id)
         corrections = self.rerun_impact(project_id, step_id)["corrections"]
         if corrections and discard_corrections != corrections:
@@ -515,6 +517,8 @@ class Workflow:
             if index < FIRST_MANUAL:
                 self.store.write_corrections(project_id, [])
             self._invalidate(project_id, STEP_IDS[index:])
+            if fresh:
+                self.store.clear_cache(project_id, step_id)
             if index < FIRST_MANUAL:
                 self._run_automatic(project_id, run_id, stop)
             else:
@@ -667,7 +671,8 @@ class Workflow:
             corrections=lambda: self.store.corrections(project_id),
             previous=lambda: self._stored_result(project_id, definition.id),
             layout_review=lambda: {"state": self.store.get(project_id).get("layout"),
-                                   "edits": self.store.layout_edits(project_id)})
+                                   "edits": self.store.layout_edits(project_id)},
+            cache=StepCache(self.store.cache_dir(project_id, definition.id)))
         error = action = None
         try:
             step.run(context)
@@ -790,6 +795,7 @@ class Workflow:
     def _view(self, project: dict) -> dict:
         """The project as callers see it: step states in workflow order with their Czech labels."""
         steps = [{"id": d.id, "label": d.label, "manual": d.manual, "implemented": d.id in self.steps,
+                  "fresh_rerun": self.steps[d.id].fresh_rerun if d.id in self.steps else None,
                   **project["steps"].get(d.id, _pending_step())} for d in STEPS]
         return ({key: value for key, value in project.items() if key != "steps"}
                 | {"steps": steps, "running": self.running(project["id"]), "layout": project.get("layout")})
