@@ -1,8 +1,9 @@
 "use strict";
 // Step "Čtení textu" preview. Local OCR: every word box coloured by Tesseract's confidence; hovering shows text and
 // confidence. AI reading: every region outlined with how it was read (model, time, tokens, attempts and why earlier
-// answers were refused, whether the reading was taken over from an earlier run), every word box placed on the ink, inferred words and estimated boxes (no ink found
-// along the line, ocrmaker/inkplacement.py) marked apart.
+// answers were refused, whether the reading was taken over from an earlier run), every word box placed on the ink,
+// inferred words and estimated boxes marked apart; hovering an estimated box shows why ink placement could not place
+// it (ocrmaker/inkplacement.py).
 (function () {
   const {pageViewer, box} = window.ocrmaker;
   // Confidence bands, best first: [lowest confidence, CSS class, Czech legend label].
@@ -13,7 +14,7 @@
   const EMPTY = ["ocr-empty", "prázdný rámeček slova"];
   // AI reading: a word read clearly, a word the AI did not see clearly, a word whose box is estimated, a region.
   const AI = {read: ["ocr-ai", "slovo přečtené AI"], inferred: ["ocr-inferred", "AI neviděla jasně"],
-              estimated: ["ocr-estimated", "odhadnutý rámeček (bez inkoustu)"], region: ["ocr-region", "oblast"]};
+              estimated: ["ocr-estimated", "odhadnutý rámeček"], region: ["ocr-region", "oblast"]};
   const percent = value => `${Math.round(value)} %`;
   const count = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
   const tokens = value => (value == null ? "neznámo tokenů" : `${value.toLocaleString("cs-CZ")} tokenů`);

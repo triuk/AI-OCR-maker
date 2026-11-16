@@ -17,6 +17,20 @@ level taken locally, so a shaded gutter is paper; rules and frames are erased. T
 rasters (benchmark/JOURNAL.md, round 2026-11-14 ink-boxes); every length in pixels here is that measurement scaled
 to the raster's real resolution.
 
+Text on a screen or on a dark band defeats that ink: the screen's dots or the band itself count as ink. So each line
+has a background signal (`_background`): it fires when the strips just above and below the line's hint and the hint
+itself are, by their median, darker than the page's paper by inkgaps' ink rule, and the line is inverse (light
+letters on dark) when the hint's median is nearer the page's darkest ink than its paper. A fired line is measured
+again on the scanned pixels of a window around it (F4LP, `_normalised`): an inverse line's dark areas inverted, and
+ink is what lies darker than halfway between the background level measured along the line, column by column, and
+the line's darkest ink. Every line gets its own such window, so neighbouring lines never overwrite each other's.
+Guard G1 (`_outgrows`) keeps the plain boxes of a fired line when one of its background-aware boxes outgrows the line
+(crosses the midpoint towards the next line's hint above or below) or the region. To the rest of the program this is
+one placement rule; an estimated box on a line measured against its background says so in its reason. Lines where
+the signal does not fire are placed exactly as without it. F4LP and its polarity rule were fitted on one region of
+one document and G1 was designed from one failure on another (benchmark experiments ai-reading-checks and
+ai-reading-checks2), so both are weakly evidenced.
+
 Everything runs in raster rows and columns with the text upright: for a turned region the caller turns the page
 raster first and gives hints in that frame.
 """
@@ -48,10 +62,21 @@ ACCENT_GAP = 0.15       # ink above or below a word's body within this many hint
 GAP_WEIGHT = 4.0        # partition: a gap left inside a word costs this much per pixel ...
 WIDTH_WEIGHT = 1.0      # ... a word's width away from what its letters suggest costs this much per pixel
 TIGHTEN = 2             # a box edge moves in by at most this many pixels (at 200 dpi) onto the unaveraged ink
+# The background signal and the line measured against its background (F4LP)
+STRIP = 0.25            # the strips above and below a line: this many hint heights high (at least 2 px at 200 dpi) ...
+STRIP_GAP = 0.1         # ... starting this many hint heights outside the hint (the AI's box may be a little tight)
+LOCAL_MEAN = 0.5        # light text on dark: a pixel is in a dark area by its mean over this many line heights ...
+MIN_LOCAL_MEAN = 3      # ... a window of at least this many pixels (at 200 dpi)
+WINDOW_ROWS = ROW_REACH + 0.5       # the window measured again: this many hint heights above and below the hint ...
+WINDOW_COLUMNS = COLUMN_REACH + 1   # ... and this many left and right of it
+DARKEST_SHARE = 2       # a line's darkest ink: this percentile of its hint's pixels
 
 # Reasons of an estimated box (Czech, shown in the step preview and counted in the report).
 NO_INK = "u řádku není inkoust"
 LESS_INK = "méně inkoustu než slov"
+# ... added to the reason when the line was measured against its background
+SCREENED = "řádek na podkladu"
+INVERSE = "světlé písmo na tmavém"
 
 NARROW = set("iíjlItf.,:;!'|()[]1-–­„“”\"·/řr")
 WIDE = set("mwMWŠČŘŽĚ") | set("ABCDEFGHKLNOPQRSTUVXYZÁÉÍÓÚÝŮĎŤŇ")
@@ -76,6 +101,9 @@ class PageInk:
         paper = inkgaps._square(inkgaps._square(smooth, size, numpy.max), size, numpy.min)
         self.page = inkgaps.InkPage(smooth, paper=paper)
         self.height, self.width = raw.shape
+        self.line_px, self.grey = line_px, raw
+        # The page's levels as scanned (not averaged): its paper and its darkest ink, for the background signal.
+        self.paper, self.darkest = float(numpy.percentile(raw, 95)), float(numpy.percentile(raw, 0.5))
         self.raw = raw < paper - inkgaps.INK_CONTRAST * numpy.maximum(paper - self.page.darkest, 0) - 1
         # Rules, underlines and frames are found on the unaveraged ink (there letters stay apart, so a long unbroken
         # run is a rule and never bold type) and erased from the averaged mask with the pixels the averaging adds.
@@ -96,18 +124,33 @@ class PageInk:
 def place(ink: PageInk, area, lines: list[list[dict]]) -> list[list[dict]]:
     """The word boxes of a region's reading: `area` is the region's box and each word of `lines` a dict with its
     "text" and the AI's "hint" box, all in the raster pixels of `ink`. Per word, in the same shape:
-    {"box": [x0, y0, x1, y1] pixels, "estimated": None or the reason its box is estimated (NO_INK, LESS_INK),
+    {"box": [x0, y0, x1, y1] pixels, "estimated": None or the reason its box is estimated (NO_INK or LESS_INK, on a
+    line measured against its background followed by SCREENED or INVERSE in parentheses),
     "x_height": the height of its line's core rows in pixels, None for an estimated box}."""
     hints = [_union(word["hint"] for word in line) for line in lines]
     placed = []
     for position, (line, hint) in enumerate(zip(lines, hints)):
         texts = [word["text"] for word in line]
-        found = _place_line(ink, hint, texts, area, hints[:position] + hints[position + 1:])
+        others = hints[:position] + hints[position + 1:]
         estimates = _estimated(ink, hint, texts)
-        placed.append([{"box": box, "estimated": None, "x_height": found["x_height"]} if box is not None else
-                       {"box": estimate, "estimated": found["reason"], "x_height": None}
-                       for box, estimate in zip(found["boxes"], estimates)])
+        boxes = _boxes(_place_line(ink, hint, texts, area, others), estimates)
+        ground = _background(ink, hint, area)
+        if ground["fires"]:
+            normal = _boxes(_place_line(_normalised(ink, hint, ground, area), hint, texts, area, others), estimates,
+                            INVERSE if ground["inverse"] else SCREENED)
+            if not _outgrows([word["box"] for word in normal], hints, position, area, ink):
+                boxes = normal
+        placed.append(boxes)
     return placed
+
+
+def _boxes(found: dict, estimates: list[list[float]], background: str | None = None) -> list[dict]:
+    """place's words of one line from _place_line's result, a word without an ink box on its estimated box; the
+    reason names the background the line was measured against, if any."""
+    reason = found["reason"] and (f"{found['reason']} ({background})" if background else found["reason"])
+    return [{"box": box, "estimated": None, "x_height": found["x_height"]} if box is not None else
+            {"box": estimate, "estimated": reason, "x_height": None}
+            for box, estimate in zip(found["boxes"], estimates)]
 
 
 def _union(boxes) -> list[float]:
@@ -333,3 +376,121 @@ def _place_line(ink: PageInk, hint, texts: list[str], area, blockers) -> dict:
         rows = _word_rows(window[:, x0:x1], core, height) or (0, bottom - top)
         boxes.append([float(v) for v in _tight(ink, [left + x0, top + rows[0], left + x1, top + rows[1]])])
     return {"boxes": boxes, "reason": None, "x_height": float(core_bottom - core_top)}
+
+
+# Lines on a screen or a dark band (F4LP and guard G1) --------------------------------------------------------------
+
+def _strips(ink: PageInk, hint, area, left: int, right: int) -> list[numpy.ndarray]:
+    """The scanned pixels of the strips above and below a hint over columns left..right, rows cut to the region's
+    box (the paper or the screen the line is printed on, not what lies beyond the region)."""
+    height = ink.hint_height(hint)
+    strip, gap = max(round(2 * ink.scale), round(STRIP * height)), round(STRIP_GAP * height)
+    parts = []
+    for top, bottom in ((hint[1] - gap - strip, hint[1] - gap), (hint[3] + gap, hint[3] + gap + strip)):
+        top, bottom = max(0, int(top), int(area[1])), min(ink.height, math.ceil(bottom), math.ceil(area[3]))
+        if bottom > top and right > left:
+            parts.append(ink.grey[top:bottom, left:right])
+    return parts
+
+
+def _background(ink: PageInk, hint, area) -> dict:
+    """The background signal of a line: {"fires", "inverse", "strips", "inside"}. It fires when the strips just
+    above and below the hint and the hint itself are darker (median) than the page's paper by inkgaps' ink rule: a
+    line printed on paper has paper around it, one on a screen or a dark band does not. Inverse: the hint's median
+    is nearer the darkest ink than the paper (light letters on dark cover less than half of the line)."""
+    left, right = max(0, int(hint[0])), min(ink.width, math.ceil(hint[2]))
+    parts = _strips(ink, hint, area, left, right)
+    inside = ink.grey[max(0, int(hint[1])):math.ceil(hint[3]), left:right]
+    strips = float(numpy.median(numpy.concatenate([part.ravel() for part in parts]))) if parts else ink.paper
+    middle = float(numpy.median(inside)) if inside.size else ink.paper
+    limit = ink.paper - inkgaps.INK_CONTRAST * (ink.paper - ink.darkest)
+    return {"strips": strips, "inside": middle, "fires": strips < limit and middle < limit,
+            "inverse": middle < (ink.paper + ink.darkest) / 2}
+
+
+def _local_median(block: numpy.ndarray, start: int, width: int, left: int, right: int) -> numpy.ndarray:
+    """The median of `block` (rows x columns from `start`) over `width` columns centred on each column of
+    left..right; a column beyond the block takes the nearest one."""
+    half = width // 2
+    measured = numpy.array([numpy.median(block[:, max(0, i - half):i + half + 1]) for i in range(block.shape[1])],
+                           dtype=numpy.float32)
+    return measured[numpy.clip(numpy.arange(left, right) - start, 0, block.shape[1] - 1)]
+
+
+def _local_level(ink: PageInk, hint, area, ground: dict, left: int, right: int) -> numpy.ndarray | float:
+    """The background level of every column left..right along a line: the median of the strips' pixels over
+    PAPER_WINDOW hint heights of columns (light text on dark: 255 - the median of the hint's own rows); one level
+    where no column is measured, the page's paper where no strip lies inside the region."""
+    height = ink.hint_height(hint)
+    width = round(inkgaps.PAPER_WINDOW * height) | 1
+    c0 = max(0, int(hint[0]), int(math.floor(area[0])))
+    c1 = min(ink.width, math.ceil(hint[2]), math.ceil(area[2]))
+    if c1 <= c0:
+        return 255.0 - ground["inside"] if ground["inverse"] else ground["strips"]
+    if ground["inverse"]:
+        block = ink.grey[max(0, int(hint[1])):math.ceil(hint[3]), c0:c1]
+        return 255.0 - _local_median(block, c0, width, left, right) if block.size else 255.0 - ground["inside"]
+    parts = _strips(ink, hint, area, c0, c1)
+    return _local_median(numpy.concatenate(parts), c0, width, left, right) if parts else ink.paper
+
+
+class _LineInk:
+    """A page's ink with one line's window measured again against the line's background (what _place_line reads
+    of a PageInk). Each line has its own, so the windows of neighbouring lines do not overwrite each other."""
+
+    def __init__(self, ink: PageInk, window: tuple[slice, slice], sharp: numpy.ndarray):
+        self.scale, self.height, self.width = ink.scale, ink.height, ink.width
+        self.mask, self.raw = ink.mask.copy(), ink.raw.copy()
+        self.mask[window] = self.raw[window] = sharp
+        self.page = self  # inkgaps._continues_vertically reads the ink through page.ink
+
+    def ink(self, top: int, bottom: int, around: int, contrast: float | None = None) -> numpy.ndarray:
+        return self.mask[top:bottom]
+
+    hint_height = PageInk.hint_height
+
+
+def _normalised(ink: PageInk, hint, ground: dict, area) -> _LineInk:
+    """The ink of a line whose background signal fired, measured on the scanned pixels of its window (F4LP): on
+    light text on dark the pixels of dark areas inverted and the rest made paper, then ink is what lies darker than
+    halfway between the background level along the line and the line's darkest ink. Not averaged: against the
+    background's own level the halfway threshold leaves a screen's dots out already."""
+    x0, y0, x1, y1 = hint
+    height = ink.hint_height(hint)
+    top, bottom = max(0, int(y0 - WINDOW_ROWS * height)), min(ink.height, math.ceil(y1 + WINDOW_ROWS * height))
+    left = max(0, int(x0 - WINDOW_COLUMNS * height))
+    right = min(ink.width, math.ceil(x1 + WINDOW_COLUMNS * height))
+    grey = ink.grey[top:bottom, left:right]
+    if ground["inverse"]:
+        size = max(round(MIN_LOCAL_MEAN * ink.scale), round(LOCAL_MEAN * ink.line_px))
+        dark = inkgaps._square(grey, size, numpy.mean) < (ink.paper + ink.darkest) / 2
+        grey = numpy.where(dark, 255.0 - grey, 255.0)
+    level = _local_level(ink, hint, area, ground, left, right)
+    core = grey[max(0, int(y0) - top):max(1, math.ceil(y1) - top)]
+    lowest = float(numpy.percentile(core, DARKEST_SHARE)) if core.size else float(grey.min())
+    return _LineInk(ink, (slice(top, bottom), slice(left, right)),
+                    grey < (numpy.asarray(level, dtype=numpy.float64) + lowest) / 2)
+
+
+def _line_limits(hints: list, k: int, ink: PageInk) -> tuple[float, float]:
+    """The rows line k's boxes must stay within: the midpoints towards the nearest other hint above and below that
+    shares columns with it; half the hint's height beyond the hint where there is none."""
+    hint = hints[k]
+    height = ink.hint_height(hint)
+    centre = (hint[1] + hint[3]) / 2
+    others = [other for j, other in enumerate(hints)
+              if j != k and min(other[2], hint[2]) - max(other[0], hint[0]) > 0]
+    above = [other for other in others if (other[1] + other[3]) / 2 < centre]
+    below = [other for other in others if (other[1] + other[3]) / 2 > centre]
+    top = (max(above, key=lambda o: o[1] + o[3])[3] + hint[1]) / 2 if above else hint[1] - 0.5 * height
+    bottom = (hint[3] + min(below, key=lambda o: o[1] + o[3])[1]) / 2 if below else hint[3] + 0.5 * height
+    return top, bottom
+
+
+def _outgrows(boxes: list, hints: list, k: int, area, ink: PageInk) -> bool:
+    """Guard G1: whether a box of line k measured against its background outgrows the line (_line_limits) or lies
+    more than ACCENT_GAP hint heights outside the region's box; the line then keeps its plain boxes."""
+    top, bottom = _line_limits(hints, k, ink)
+    pad = ACCENT_GAP * ink.hint_height(hints[k])
+    return any(box[1] < top or box[3] > bottom or box[0] < area[0] - pad or box[1] < area[1] - pad
+               or box[2] > area[2] + pad or box[3] > area[3] + pad for box in boxes)

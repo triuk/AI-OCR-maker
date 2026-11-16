@@ -24,6 +24,10 @@ class Print:
     shade: bool = False  # a halftone grey background under the text, as under a boxed notice
     turn: int = 0  # printed turned by this many degrees counterclockwise: 90 runs bottom to top in `rect`
     inverse: bool = False  # white letters on a black bar, as a newsletter's imprint
+    # The shade's dots: radius in points (0.31 inks a third of the area, 0.45 two thirds) and grey (0 black; grey
+    # dots stand for a scan that blurs the screen)
+    dots: tuple[float, float] = (0.31, 0.0)
+    tint: float | None = None  # a flat grey (0 black, 1 white) under the text, as a tinted box
 
     @property
     def words(self) -> list[str]:
@@ -58,6 +62,31 @@ class Sketch:
     @property
     def words(self) -> list[str]:
         return self.text.split()
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """A grey area without text darkening from `start` at its top and left edges to `end` over `ramp` points, then
+    even: a soft shadow, as a fold's."""
+    key: str
+    rect: tuple[float, float, float, float]
+    start: float = 0.75
+    end: float = 0.15
+    ramp: float = 3.0
+    text: str = ""
+
+    @property
+    def words(self) -> list[str]:
+        return []
+
+
+def _shadow(page: pymupdf.Page, item: Shadow) -> None:
+    x0, y0, x1, y1 = item.rect
+    steps = 12
+    for k in range(steps + 1):
+        inset = item.ramp * k / steps
+        grey = item.start + (item.end - item.start) * min(1.0, (k + 0.5) / steps)
+        page.draw_rect((x0 + inset, y0 + inset, x1, y1), color=None, fill=(grey,) * 3)
 
 
 def _sketch(page: pymupdf.Page, item: Sketch, font: pymupdf.Font) -> None:
@@ -103,12 +132,17 @@ def _printed(document: pymupdf.Document, items: list[Print | Rule | Sketch], siz
         if isinstance(item, Sketch):
             _sketch(page, item, font)
             continue
+        if isinstance(item, Shadow):
+            _shadow(page, item)
+            continue
         writer = pymupdf.TextWriter(page.rect)
         rect = pymupdf.Rect(item.rect)
         if item.frame:
             page.draw_rect(rect + (-5, -5, 5, 5), color=(0, 0, 0), width=1.2)
+        if item.tint is not None:
+            page.draw_rect(rect + (-5, -5, 5, 5), color=None, fill=(item.tint,) * 3)
         if item.shade:
-            _halftone(page, rect + (-5, -5, 5, 5))
+            _halftone(page, rect + (-5, -5, 5, 5), *item.dots)
         if item.inverse:
             page.draw_rect(rect + (-6, -6, 6, 6), color=None, fill=(0, 0, 0))
         centre = (rect.tl + rect.br) / 2
@@ -122,8 +156,9 @@ def _printed(document: pymupdf.Document, items: list[Print | Rule | Sketch], siz
     return page
 
 
-def _halftone(page: pymupdf.Page, rect: pymupdf.Rect, pitch: float = 0.95, radius: float = 0.31) -> None:
-    """A screened grey area: a grid of black dots, as a printer prints grey (75 lines per inch, a third inked)."""
+def _halftone(page: pymupdf.Page, rect: pymupdf.Rect, radius: float = 0.31, grey: float = 0.0,
+              pitch: float = 0.95) -> None:
+    """A screened grey area: a grid of dots, as a printer prints grey (75 lines per inch)."""
     shape = page.new_shape()
     y = rect.y0
     while y < rect.y1:
@@ -132,7 +167,7 @@ def _halftone(page: pymupdf.Page, rect: pymupdf.Rect, pitch: float = 0.95, radiu
             shape.draw_circle((x, y), radius)
             x += pitch
         y += pitch
-    shape.finish(color=None, fill=(0, 0, 0))
+    shape.finish(color=None, fill=(grey, grey, grey))
     shape.commit()
 
 

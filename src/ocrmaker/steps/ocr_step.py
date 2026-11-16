@@ -39,6 +39,7 @@ The result format is described in `ocrmaker.words`; all geometry is in source pa
 from __future__ import annotations
 
 import math
+from collections import Counter
 import tempfile
 import threading
 import time
@@ -599,11 +600,14 @@ def _sum_known(values) -> int | float | None:
 
 
 def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
-    pages = []
+    pages, reasons = [], Counter()
     for page in recognised["pages"]:
-        regions = [_region_report(region) for region in result.read_json(page["file"])["regions"]]
+        stored = result.read_json(page["file"])
+        regions = [_region_report(region) for region in stored["regions"]]
+        why = Counter(word["estimated"] for word in page_words(stored) if word.get("estimated"))
+        reasons.update(why)
         pages.append({"index": page["index"], "words": page["words"], "estimated": page["estimated"],
-                      "seconds": page["reading_seconds"], "tokens": page["tokens"],
+                      "reasons": dict(why), "seconds": page["reading_seconds"], "tokens": page["tokens"],
                       "reused": page.get("reused", 0),
                       "attempts": sum(region["attempts"] or 0 for region in regions), "regions": regions})
     reading, engine = recognised["reading"], recognised["engine"]
@@ -614,10 +618,11 @@ def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
     attempts = sum(page["attempts"] for page in pages)
     again = [region for page in pages for region in page["regions"] if (region["attempts"] or 0) > 1]
     model = f"{reading['provider']} {reading['model']}, {reading['effort']}"
+    why = f" ({', '.join(f'{count} {reason}' for reason, count in reasons.most_common())})" if reasons else ""
     summary = [f"{words} words on {len(pages)} pages, every layout region read by AI ({model}) in {seconds} s, "
-               f"{'unknown' if tokens is None else tokens} tokens; {estimated} words with an estimated box (no ink "
-               f"found along their line). Local OCR ({engine['name']} {engine['version']}, {engine['language']}) "
-               f"read every region too, as the measure of its words."
+               f"{'unknown' if tokens is None else tokens} tokens; {estimated} words with an estimated box{why}. "
+               f"Local OCR ({engine['name']} {engine['version']}, {engine['language']}) read every region too, as "
+               f"the measure of its words."
                + (f" {reused} regions were taken over from an earlier reading without a request (their time and "
                   f"tokens are those of that reading)." if reused else "")
                + (f" {len(again)} regions were asked again after an invalid or incomplete answer ({attempts} "
