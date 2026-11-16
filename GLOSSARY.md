@@ -1,6 +1,6 @@
 # AI-OCR-maker
 
-Turns scanned printed documents into searchable, selectable PDFs whose text follows the page's logical reading order, using local processing first and AI only where scripts fall short.
+Turns scanned printed documents into searchable, selectable PDFs whose text follows the page's logical reading order: an AI reads the text, local processing places it on the page, and manual review sees only what could not be determined.
 
 ## Language
 
@@ -40,7 +40,7 @@ The logical sequence in which a person reads the page: whole articles one after 
 _Avoid_: Text order, z-order
 
 **Layout region**:
-A rectangle of a page holding one column of one article (of any kind: article, header, footer, ad), read top to bottom in its orientation. A page's layout regions form one sequence in reading order; each either starts an article or continues the previous one (labels `3a`, `3b`). Local OCR recognises each layout region on its own.
+A rectangle of a page holding one column of one article (of any kind: article, header, footer, ad), read top to bottom in its orientation. A page's layout regions form one sequence in reading order; each either starts an article or continues the previous one (labels `3a`, `3b`). Each layout region is read on its own.
 _Avoid_: Block (Layout builds blocks inside a region), part, box; plain "region" (a region note's region is any dragged area)
 
 **Locked region**:
@@ -52,6 +52,23 @@ One automatic layout (A) followed by the user's review of it (M). Rounds repeat 
 **Layout note**:
 Text the user writes under a page during layout review, sent to the AI with that page in the next layout round.
 
+**AI reading**:
+The printed text of one layout region as an AI model reads it from the region's image, line by line. It is how a project's text is read.
+_Avoid_: AI OCR, AI transcription
+
+**Inferred word**:
+A word of an AI reading that the AI marks as not seen clearly in the print (blurred, faded, in a shadow, cut off), so its text is partly the AI's guess.
+
+**Witness reading**:
+A second, text-only reading of the same layout region by a different AI model, used only to find where the AI reading may be wrong. Its text never replaces the AI reading's.
+_Avoid_: Second opinion, verification reading
+
+**Ink placement**:
+Finding each word box of an AI reading from the printed ink along the reading's lines; the AI's own word boxes are too imprecise to use.
+
+**Local OCR**:
+Reading a layout region with the local OCR engine. It is the measure of whether an AI reading is complete.
+
 **Faithful transcription**:
 The text exactly as printed, including the publisher's own mistakes.
 
@@ -60,14 +77,14 @@ A mistake already present in the printed source. It is kept in the transcription
 _Avoid_: OCR error (that is a recognition mistake)
 
 **Problem spot**:
-A word whose local reading is missing, partial or untrustworthy. It is either an unreadable word or a doubtful reading.
+A word whose reading is missing, partial or untrustworthy. It is either an unreadable word or a doubtful reading.
 
 **Unreadable word**:
-A problem spot whose print is too damaged to read locally, typically blurred text near the binding or page edge; it has a word box but little or no text.
+A problem spot whose print is too damaged to read, typically blurred text near the binding or page edge; it has a word box but little or no text.
 _Avoid_: Illegible word (illegible is the final state after reconstruction fails)
 
 **Doubtful reading**:
-A problem spot read clearly but implausibly, such as `Rychva1d`; it may be a recognition mistake or a publisher error.
+A problem spot with a full reading that may be wrong: read clearly but implausibly (such as `Rychva1d`), an inferred word, or a word the witness reading disagrees with. It may be a recognition mistake or a publisher error; unresolved, it keeps its reading.
 
 **Empty word box**:
 A word box with no text, added where printed ink lies inside a text line but local OCR recognised no word there; it is always an unreadable word.

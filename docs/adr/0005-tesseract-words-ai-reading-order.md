@@ -1,8 +1,8 @@
 # Tesseract provides words and geometry; reading order comes from local blocks checked by AI
 
 Status: the reading-order half is superseded by ADR 0006 (layout regions before OCR); its block method was removed
-from the code on 2026-11-13 (git tag `layout-blocks-last`). Tesseract as the single source of words and geometry
-stands.
+from the code on 2026-11-13 (git tag `layout-blocks-last`). The other half, Tesseract as the single source of words
+and geometry, is superseded by ADR 0007 (an AI reads each region, word boxes come from the ink).
 
 Tesseract 5 (`ces`, tessdata_best) is the single source of words, word boxes and per-word confidence. In a one-sample
 engine benchmark (6 pages of a two-column Czech newsletter, 200 DPI, gutter blur; Tesseract, PaddleOCR, docTR, Surya)
