@@ -2,7 +2,7 @@
 
 A language provider (Claude through `claude -p`, Codex through `codex exec`) only supplies the connection.
 Steps talk to a LanguageSession bound to the project's settings, so they never know which provider answers
-(ADR 0002). Both providers run on the user's subscriptions: API-key variables never reach a child process.
+(ADR 0002); a request may name its own provider, model and effort instead (AI reading's fixed models). Both providers run on the user's subscriptions: API-key variables never reach a child process.
 
 A request is laid out for caching: the shared instructions (identical for every request of one kind in a
 run) go where the CLI caches them, and only the batch data and images vary.
@@ -270,10 +270,12 @@ class LanguageProviders:
 
 
 class LanguageSession:
-    """AI requests of one step (or one check) with the project's provider, model and reasoning effort.
+    """AI requests of one step (or one check) with the project's provider, model and reasoning effort, unless
+    a request names its own (`ask`).
 
-    Every request is recorded through `record` as kind "ai_request" with the provider, model, prompt,
-    response, duration and reported usage (None when unknown), whether it succeeded or not.
+    Every request is recorded through `record` as kind "ai_request" with the provider, model and effort that
+    answered it, the prompt, response, duration and reported usage (None when unknown), whether it succeeded
+    or not.
     """
 
     def __init__(self, providers: LanguageProviders, settings: dict, *, record: Callable[..., object],
@@ -288,23 +290,33 @@ class LanguageSession:
     @property
     def model(self) -> str | None:
         """The model requests run on: the chosen one, or the provider's default."""
-        if self._chosen_model:
-            return self._chosen_model
+        return self._chosen_model or self._default_model(self.provider)
+
+    def _default_model(self, provider: str) -> str | None:
         try:
-            return self._providers.get(self.provider).default_model()
+            return self._providers.get(provider).default_model()
         except LanguageError:
             return None
 
     def ask(self, instructions: str, data=None, *, schema: dict | None = None, images: Sequence[Path] = (),
-            web_search: bool = False, purpose: str = "request") -> Answer:
+            web_search: bool = False, purpose: str = "request", provider: str | None = None,
+            model: str | None = None, effort: str | None = None) -> Answer:
         """Send one request. With a schema the answer must be JSON; it is parsed into Answer.data.
+
+        provider, model and effort name who answers this one request; what a request leaves unnamed follows
+        the project's settings, except that a named provider other than the project's runs on its own
+        default model. The session itself never changes, so threads may ask with different choices at once.
 
         Raises LanguageError (Czech message, a code from this module) or StepInterrupted on a stop.
         """
         request = Request(instructions=instructions, data=data, schema=schema,
                           images=tuple(Path(image) for image in images), web_search=web_search, purpose=purpose)
-        model = self.model
-        entry = {"purpose": purpose, "provider": self.provider, "model": model, "effort": self.effort,
+        if provider is None or provider == self.provider:
+            provider, model = self.provider, model or self.model
+        else:
+            model = model or self._default_model(provider)
+        effort = effort or self.effort
+        entry = {"purpose": purpose, "provider": provider, "model": model, "effort": effort,
                  "instructions": instructions,
                  "prompt": request.message, "schema": schema, "web_search": web_search,
                  "images": [{"path": str(image), "bytes": image.stat().st_size if image.is_file() else None}
@@ -313,8 +325,8 @@ class LanguageSession:
         try:
             if self._stopped():
                 raise StepInterrupted("Zpracování bylo zastaveno.")
-            completion = self._providers.get(self.provider).complete(request, model=model, effort=self.effort,
-                                                                    stopped=self._stopped)
+            completion = self._providers.get(provider).complete(request, model=model, effort=effort,
+                                                               stopped=self._stopped)
         except StepInterrupted:
             self._emit(entry, clock, outcome="interrupted", usage=None, usage_source=None)
             raise
@@ -335,7 +347,7 @@ class LanguageSession:
                 self._emit(entry, clock, outcome="failed", error=str(error), error_code=error.code, **report)
                 raise error from None
         self._emit(entry, clock, outcome="ok", **report)
-        return Answer(data=parsed, text=completion.text, provider=self.provider, model=model,
+        return Answer(data=parsed, text=completion.text, provider=provider, model=model,
                       usage=report["usage"])
 
     def _emit(self, entry: dict, clock: float, **data) -> None:
