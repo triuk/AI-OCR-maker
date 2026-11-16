@@ -236,7 +236,7 @@ def test_the_preview_shows_how_each_region_was_read_and_which_word_boxes_are_est
     overlay = workflow.overlay(project_id, "ocr", 0)
 
     assert [(word["text"], word["estimated"]) for word in overlay["words"] if word.get("estimated")] == [
-        ("Dodatek", "u řádku není inkoust")]
+        ("Dodatek", "no ink along the line")]  # English; the preview script shows it in Czech
     assert all(word["confidence"] is None for word in overlay["words"])
     [region] = overlay["regions"]
     assert (region["method"], region["model"], region["estimated"]) == ("ai_reading", "gpt-6.1-terra", 1)
@@ -260,6 +260,9 @@ def test_the_report_names_how_each_region_was_read_with_its_time_tokens_and_esti
     summary = workflow.report_summary(project_id)
     assert "## AI reading" in summary
     assert f"| 1 | p1-r1 | AI reading (codex gpt-6.1-terra, high) | {page['words']} | 1 |" in summary
+    assert "1 words with an estimated box (1 no ink along the line)" in summary
+    assert "| Page | Regions | Reused | Words | Estimated boxes | Requests | Request seconds | Tokens |" in summary
+    assert f"| 1 | 1 | 0 | {page['words']} | 1 | 1 | {page['request_seconds']} | {tokens} |" in summary
 
 
 def test_a_missing_reading_cli_fails_the_step_with_a_czech_message_before_any_request(tmp_path, binding_pdf,
@@ -411,6 +414,21 @@ def test_with_the_setting_at_n_at_most_n_regions_are_read_at_once(tmp_path, cros
     assert in_flight.most == 2
 
 
+def test_the_report_tells_the_steps_wall_clock_time_apart_from_the_request_time_summed_over_parallel_requests(
+        tmp_path, crossing_pdf):
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=InFlight(),
+                                                      settings={"ai_reading_parallel": 4})
+
+    project = workflow.run(project_id)
+
+    ocr = workflow.report(project_id)["sections"]["ocr"]
+    assert ocr["requests"] == 4 and ocr["request_seconds"] >= 4 * 0.4
+    assert 0 < ocr["step_seconds"] <= step(project, "ocr")["duration"]
+    summary = workflow.report_summary(project_id)
+    assert f"{ocr['request_seconds']} s of request time summed over parallel requests" in summary
+    assert f"the step took {ocr['step_seconds']} s of wall-clock time" in summary
+
+
 def read_words(workflow, project_id, page: int = 0) -> list[tuple]:
     """The words of the step's result for a page: text, box, inferred mark and the reason of an estimated box."""
     recognised = workflow.result(project_id, "ocr").read_json(page_file(page))
@@ -433,7 +451,16 @@ def test_a_rerun_with_unchanged_regions_sends_no_reading_request_and_gives_the_s
     assert len(provider.requests_for(PURPOSE)) == 1
     assert first and read_words(workflow, project_id) == first
     assert reused(workflow, project_id) == {"p1-r1": True}
-    assert "| 1 | p1-r1 | AI reading (codex gpt-6.1-terra, high), reused |" in workflow.report_summary(project_id)
+    summary = workflow.report_summary(project_id)
+    assert "| 1 | p1-r1 | AI reading (codex gpt-6.1-terra, high), reused |" in summary
+    # This run spent nothing; what the reading it took over had spent is told apart.
+    ocr = workflow.report(project_id)["sections"]["ocr"]
+    tokens = SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"]
+    assert (ocr["requests"], ocr["request_seconds"], ocr["tokens"]) == (0, 0, 0)
+    assert (ocr["reused"]["regions"], ocr["reused"]["requests"], ocr["reused"]["tokens"]) == (1, 1, tokens)
+    assert ocr["reused"]["request_seconds"] >= 0
+    assert "This run sent 0 reading requests" in summary
+    assert "1 regions were taken over from earlier readings without a request" in summary
 
 
 def test_after_a_change_to_one_pages_layout_only_its_changed_region_is_read_again(tmp_path):
@@ -571,6 +598,34 @@ def test_five_incomplete_answers_pause_the_step_naming_the_region_and_a_rerun_re
     assert reused(workflow, project_id) == {"p1-r1": True, "p1-r2": False, "p1-r3": True, "p1-r4": True}
     printed = [text for text, _ in printed_layout_words(CROSSING)]
     assert sorted(text for text, *_ in read_words(workflow, project_id)) == sorted(printed)
+
+
+def test_the_report_of_a_paused_run_shows_the_regions_read_and_every_refused_attempt_of_a_failed_region(
+        tmp_path, crossing_pdf):
+    asked = Asked(lambda region, reading: first_line(reading) if region == "p1-r2" else reading)
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=asked)
+
+    workflow.run(project_id)
+
+    ocr = workflow.report(project_id)["sections"]["ocr"]
+    tokens = SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"]
+    assert (ocr["method"], ocr["paused"]) == ("ai_reading", True)
+    assert {region["region"]: (region["outcome"], region["attempts"], region["tokens"])
+            for region in ocr["regions"]} == {"p1-r1": ("read", 1, tokens), "p1-r2": ("failed", 5, 5 * tokens),
+                                              "p1-r3": ("read", 1, tokens), "p1-r4": ("read", 1, tokens)}
+    [failed] = [region for region in ocr["regions"] if region["outcome"] == "failed"]
+    assert [(refusal["attempt"], refusal["reason"], refusal["tokens"]) for refusal in failed["rejected"]] == [
+        (attempt, "incomplete", tokens) for attempt in range(1, 6)]
+    assert all(refusal["seconds"] >= 0 for refusal in failed["rejected"])
+    summary = workflow.report_summary(project_id)
+    rows = [line for line in summary.splitlines() if line.startswith("| p1-r2 | ")]
+    assert len(rows) == 6  # the region's row and one row per refused attempt
+    assert all("words Local OCR read" in row for row in rows[1:])
+    run_id = step(workflow.get(project_id), "ocr")["run_id"]
+    rejected = [record for record in workflow.diagnostics(project_id, run_id) if record["kind"] == "ai_reading_rejected"]
+    assert {(record["region"], record["reason"]) for record in rejected} == {("p1-r2", "incomplete")}
+    # English, as the report and diagnostics are; only the step's message to the person is Czech
+    assert "jen " not in summary.split("## AI reading")[1] and not any("jen " in str(record) for record in rejected)
 
 
 def test_a_usage_limit_fails_the_step_at_once_and_a_new_run_does_not_read_the_stored_regions_again(

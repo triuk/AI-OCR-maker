@@ -18,6 +18,14 @@
   const percent = value => `${Math.round(value)} %`;
   const count = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
   const tokens = value => (value == null ? "neznámo tokenů" : `${value.toLocaleString("cs-CZ")} tokenů`);
+  // Why the AI's answer for a region was refused (ocrmaker/steps/ocr_step.py), in Czech.
+  const refused = (refusal, local) => (refusal.reason === "incomplete"
+    ? `jen ${refusal.words} z ${local} slov, která přečetlo lokální OCR`
+    : {malformed: "odpověď v chybném tvaru", not_json: "odpověď, která není platný JSON"}[refusal.reason] || refusal.reason);
+  // Why a word box is estimated (ocrmaker/inkplacement.py: a reason, with the line's background in parentheses).
+  const ESTIMATED = {"no ink along the line": "u řádku není inkoust", "less ink than words": "méně inkoustu než slov",
+                     "line on a screen": "řádek na podkladu", "light text on dark": "světlé písmo na tmavém"};
+  const estimatedWhy = reason => reason.replace(/[a-z][a-z ]*[a-z]/g, phrase => ESTIMATED[phrase] || phrase);
   const readBy = region => (region.method === "ai_reading" && region.model
     ? `AI čtení (${region.provider} ${region.model}, ${region.effort})` : region.method === "ai_reading" ? "AI čtení"
       : "lokální OCR");
@@ -25,12 +33,15 @@
   function describeAi(overlay, page) {
     const regions = overlay.regions || [];
     const estimated = regions.reduce((sum, region) => sum + (region.estimated || 0), 0);
-    const seconds = regions.reduce((sum, region) => sum + (region.seconds || 0), 0);
-    const known = regions.filter(region => region.attempts).map(region => region.tokens);
+    // What this run's requests cost; a region taken over from an earlier reading cost nothing now.
+    const asked = regions.filter(region => region.attempts && !region.reused);
+    const seconds = asked.reduce((sum, region) => sum + (region.seconds || 0), 0);
+    const known = asked.map(region => region.tokens);
     const total = known.includes(null) ? null : known.reduce((sum, value) => sum + value, 0);
     const reused = regions.filter(region => region.reused).length;
     return `Strana ${page.index + 1}: ${count(overlay.words.length, "slovo", "slova", "slov")} přečetla AI `
-      + `v ${count(regions.length, "oblasti", "oblastech", "oblastech")}, ${Math.round(seconds)} s, ${tokens(total)}`
+      + `v ${count(regions.length, "oblasti", "oblastech", "oblastech")}; požadavky tohoto běhu ${Math.round(seconds)} s `
+      + `(součet), ${tokens(total)}`
       + (estimated ? `, ${count(estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}` : "")
       + (reused ? `; převzato z dřívějšího čtení: ${count(reused, "oblast", "oblasti", "oblastí")}` : "");
   }
@@ -52,13 +63,13 @@
       box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
                         "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
                           + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`
-                          + (region.attempts > 1 ? `\n${count(region.attempts, "pokus", "pokusy", "pokusů")}, odmítnuto:${(region.rejected || []).join("; ")}`
+                          + (region.attempts > 1 ? `\n${count(region.attempts, "pokus", "pokusy", "pokusů")}, odmítnuto: ${(region.rejected || []).map(refusal => refused(refusal, region.local_words)).join("; ")}`
                              : "")
                           + (region.reused ? "\npřevzato z dřívějšího čtení (beze změny výřezu)" : "")}, layer);
     }
     for (const word of overlay.words) {
       const kind = word.estimated ? AI.estimated : word.inferred ? AI.inferred : AI.read;
-      const notes = [word.inferred ? AI.inferred[1] : "", word.estimated ? `Odhadnutý rámeček: ${word.estimated}` : ""];
+      const notes = [word.inferred ? AI.inferred[1] : "", word.estimated ? `Odhadnutý rámeček: ${estimatedWhy(word.estimated)}` : ""];
       box(word.bbox, {class: `ocr-word ${kind[0]}`,
                       "data-tip": [`„${word.text}“`, ...notes.filter(Boolean), word.id].join("\n")}, layer);
     }

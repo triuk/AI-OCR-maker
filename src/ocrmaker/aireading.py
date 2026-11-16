@@ -141,7 +141,7 @@ def region_crop(grey: numpy.ndarray, raster: dict, region: dict) -> Crop:
 # prompt, schema and model, and the form of the stored reading. A change to any of them makes every region be read
 # again; the witness reading (slice 2) adds its own entry.
 REQUESTS = {"reading": {"purpose": PURPOSE, "instructions": INSTRUCTIONS, "schema": SCHEMA, **READING}}
-STORED_FORM = 2
+STORED_FORM = 3
 
 
 def reading_key(crop: Crop, requests: dict | None = None) -> str:
@@ -213,9 +213,9 @@ def incomplete(lines: list[list[dict]], local_words: int) -> bool:
 
 
 def summed_usage(usages) -> dict | None:
-    """The usage of several requests together; unknown (None) when any one's is."""
+    """The usage of several requests together (zero for none); unknown (None) when any one's is."""
     usages = list(usages)
-    if not usages or any(usage is None for usage in usages):
+    if any(usage is None for usage in usages):
         return None
     summed = {}
     for name in ("input", "cached_input", "output", "reasoning"):

@@ -45,8 +45,12 @@ placement (ocrmaker.inkplacement); Local OCR still reads every region, and its p
 
     {"method": "ai_reading", "reading": {"provider": "codex", "model": "gpt-6.1-terra", "effort": "high"},
      "engine": {...},                          # Local OCR's, as above
-     "pages": [{"index": 0, "file": "pages/page-0001.json", "words": 84, "estimated": 1, "reused": 0,
-                "reading_seconds": 61.2, "tokens": 9120,           # null when a request's usage is unknown
+     "seconds": 75.3,                          # the step's wall-clock time
+     "pages": [{"index": 0, "file": "pages/page-0001.json", "words": 84, "estimated": 1,
+                "read": 1, "requests": 1,      # regions read in this run and the requests sent for them, with
+                "request_seconds": 61.2, "tokens": 9120,  # their time summed and tokens (null when unknown)
+                "reused": {"regions": 0, "requests": 0, "request_seconds": 0, "tokens": 0},  # regions taken over
+                                               # without a request, with what their earlier requests had cost
                 "local": {...}}]}              # Local OCR's page summary, as above
 
 A page file under AI reading adds how each region was read, in the regions' order:
@@ -55,7 +59,9 @@ A page file under AI reading adds how each region was read, in the regions' orde
      "regions": [{"id": "p1-r1", "bbox": [...], "method": "ai_reading", "crop": "crops/p1-r1.png",
                   "provider": "codex", "model": "gpt-6.1-terra", "effort": "high",
                   "attempts": 2,               # requests until an answer was valid and complete
-                  "rejected": ["jen 3 z 83 slov, která přečetlo lokální OCR"],  # why each earlier one was refused
+                  "rejected": [{"attempt": 1, "reason": "incomplete", "words": 3,  # each earlier one, refused:
+                                "seconds": 12.4, "usage": {...}}],  # malformed | not_json | incomplete (words:
+                                                                    # the answer's, null otherwise)
                   "seconds": 61.2, "usage": {...},  # of every attempt; language.normalized_usage, null when unknown
                   "words": 84, "estimated": 1, "local_words": 83,
                   "key": "3f9a…",              # its stored reading's key (aireading.reading_key), null off the raster
@@ -63,14 +69,14 @@ A page file under AI reading adds how each region was read, in the regions' orde
      "lines": [...]}
 
 A reused region's "seconds", "usage", "attempts" and "rejected" are those of the requests that read it in an earlier
-run; a page's "reused" counts them. A region off the raster has "attempts" 0, no crop and no words. Lines follow the regions' order, each region's
+run; a page's "reused" sums them apart from the requests of this run. A region off the raster has "attempts" 0, no crop and no words. Lines follow the regions' order, each region's
 lines the AI's order (top to bottom as printed), with "block" and "paragraph" -1 and no "baseline". A word differs
 from Local OCR's: "confidence" is null (never invented), there are no "chars", and it carries
 
     "inferred": false,                         # true: the AI did not see the word clearly (an inferred word)
     "x_height": 4.1,                           # its line's x-height (source page units) from the ink; Layout reads
                                                # it for the text size; absent with an estimated box
-    "estimated": "u řádku není inkoust",       # only when ink placement found no ink for it: the reason; its box
+    "estimated": "no ink along the line",      # only when ink placement found no ink for it: the reason; its box
                                                # is its share of the line along the AI's boxes. No review item.
 
 There are no empty word boxes under AI reading. `ai_read_regions` names a page's AI-read regions, where the local

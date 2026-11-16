@@ -71,12 +71,12 @@ WINDOW_ROWS = ROW_REACH + 0.5       # the window measured again: this many hint 
 WINDOW_COLUMNS = COLUMN_REACH + 1   # ... and this many left and right of it
 DARKEST_SHARE = 2       # a line's darkest ink: this percentile of its hint's pixels
 
-# Reasons of an estimated box (Czech, shown in the step preview and counted in the report).
-NO_INK = "u řádku není inkoust"
-LESS_INK = "méně inkoustu než slov"
+# Reasons of an estimated box (English, counted in the report; the step preview shows them in Czech).
+NO_INK = "no ink along the line"
+LESS_INK = "less ink than words"
 # ... added to the reason when the line was measured against its background
-SCREENED = "řádek na podkladu"
-INVERSE = "světlé písmo na tmavém"
+SCREENED = "line on a screen"
+INVERSE = "light text on dark"
 
 NARROW = set("iíjlItf.,:;!'|()[]1-–­„“”\"·/řr")
 WIDE = set("mwMWŠČŘŽĚ") | set("ABCDEFGHKLNOPQRSTUVXYZÁÉÍÓÚÝŮĎŤŇ")
