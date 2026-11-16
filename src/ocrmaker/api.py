@@ -133,7 +133,8 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
     @app.post("/api/projects/{project_id}/steps/{step_id}/rerun", status_code=202)
     def rerun(project_id: str, step_id: str, body: dict | None = None):
         confirmed = (body or {}).get("discard_corrections")
-        return workflow.start(project_id, "rerun", step_id=step_id, discard_corrections=confirmed)
+        return workflow.start(project_id, "rerun", step_id=step_id, discard_corrections=confirmed,
+                              fresh=(body or {}).get("fresh") is True)
 
     @app.get("/api/projects/{project_id}/steps/{step_id}/overlay/{page}")
     def overlay(project_id: str, step_id: str, page: int):

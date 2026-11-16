@@ -9,6 +9,7 @@ Layout of `<root>/projects/<id>/`:
     steps/<step id>/      the committed result of each step (see ocrmaker.step.StepResult)
     corrections.json      manual corrections, a separate layer applied at export (ADR 0004; ocrmaker.corrections)
     layout.json           the person's layout edits between layout rounds (ocrmaker.layout_review)
+    cache/<step id>/      a step's results kept across its runs (ocrmaker.step.StepCache), such as AI readings
     diagnostics/<run>.jsonl  diagnostic records of one workflow run
     .run.lock             held while a workflow run owns the project
 """
@@ -234,6 +235,18 @@ class ProjectStore:
 
     def discard_result(self, project_id: str, step_id: str) -> None:
         target = self.result_dir(project_id, step_id)
+        if target.exists():
+            old = target.with_name(f".{step_id}-old-{uuid.uuid4().hex}")
+            target.rename(old)
+            shutil.rmtree(old, ignore_errors=True)
+
+    # Step caches -------------------------------------------------------------------------------------
+
+    def cache_dir(self, project_id: str, step_id: str) -> Path:
+        return self.directory(project_id) / "cache" / step_id
+
+    def clear_cache(self, project_id: str, step_id: str) -> None:
+        target = self.cache_dir(project_id, step_id)
         if target.exists():
             old = target.with_name(f".{step_id}-old-{uuid.uuid4().hex}")
             target.rename(old)

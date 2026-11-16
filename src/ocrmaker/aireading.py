@@ -13,6 +13,8 @@ word, and a line without words is dropped. Swapped box corners are put right; no
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from dataclasses import dataclass
@@ -122,6 +124,23 @@ def region_crop(grey: numpy.ndarray, raster: dict, region: dict) -> Crop:
     to_page = multiply(invert(turn), raster["to_source"])
     return Crop(pixels=pixels, to_source=multiply([1, 0, 0, 1, a, b], to_page), degrees=degrees,
                 box=(a, b, c, d), to_page=to_page)
+
+
+# What a stored reading depends on besides the crop's pixels (`reading_key`): each request made on the crop, with its
+# prompt, schema and model, and the form of the stored reading. A change to any of them makes every region be read
+# again; the witness reading (slice 2) adds its own entry.
+REQUESTS = {"reading": {"purpose": PURPOSE, "instructions": INSTRUCTIONS, "schema": SCHEMA, **READING}}
+STORED_FORM = 1
+
+
+def reading_key(crop: Crop, requests: dict | None = None) -> str:
+    """The key a region's readings are stored under (`ocrmaker.step.StepCache`): a digest of the crop's pixels and
+    the requests made on it (REQUESTS)."""
+    digest = hashlib.sha256()
+    digest.update(json.dumps({"form": STORED_FORM, "requests": REQUESTS if requests is None else requests,
+                              "shape": list(crop.pixels.shape)}, sort_keys=True, ensure_ascii=False).encode())
+    digest.update(crop.pixels.tobytes())
+    return digest.hexdigest()
 
 
 def parse_reading(data) -> list[list[dict]]:

@@ -178,11 +178,13 @@ function renderStepPreview(p) {
                  step.progress && `${step.progress.label || ""} ${step.progress.done}/${step.progress.total}`,
                  step.state === "running" && timeLeft(step.progress)].filter(Boolean);
   const rerunnable = step.implemented && step.state !== "pending";
-  container.innerHTML = `<div class="preview-head"><h2>${esc(step.label)}</h2>${rerunnable ? `<button id="rerunStep" type="button" title="Spustí krok znovu od čistého stavu; jeho výsledky i výsledky všech dalších kroků se nahradí">Spustit znovu</button>` : ""}</div>
+  container.innerHTML = `<div class="preview-head"><h2>${esc(step.label)}</h2>${rerunnable ? `<button id="rerunStep" type="button" title="Spustí krok znovu od čistého stavu; jeho výsledky i výsledky všech dalších kroků se nahradí">Spustit znovu</button>` : ""}${rerunnable && step.fresh_rerun ? `<button type="button" data-fresh-rerun title="Spustí krok znovu a nepřevezme nic z dřívějších běhů (např. AI přečte znovu každou oblast, i nezměněnou)">${esc(step.fresh_rerun)}</button>` : ""}</div>
     <div class="facts">${esc(facts.join(" · "))}</div>
     ${step.message ? `<div class="notice ${step.state === "failed" ? "error" : ""}">${esc(step.message)}</div>` : ""}<div class="preview-body"></div>`;
   const body = container.querySelector(".preview-body");
   if (rerunnable) container.querySelector("#rerunStep").onclick = () => act(() => rerunStep(p.id, step));
+  const fresh = container.querySelector("[data-fresh-rerun]");
+  if (fresh) fresh.onclick = () => act(() => rerunStep(p.id, step, true));
   updateRerunButton(p, step);
   // Manual review opens as soon as automation has done its part, whatever its own state (it runs at export).
   const ready = ["done", "warning"].includes(step.state) || (step.manual && reviewReady(p, step));
@@ -203,10 +205,12 @@ let rerunAsked = null;
 function updateRerunButton(p, step) {
   const button = $("rerunStep");
   if (button) button.disabled = p.running;
+  const fresh = document.querySelector("[data-fresh-rerun]");
+  if (fresh) fresh.disabled = p.running;
   if (p.running && rerunAsked && rerunAsked.project === p.id) hideRerunConfirm();
 }
 function hideRerunConfirm() { rerunAsked = null; $("rerunConfirm").hidden = true; $("rerunConfirm").innerHTML = ""; }
-function askRerunConfirm(projectId, step, corrections) {
+function askRerunConfirm(projectId, step, corrections, fresh = false) {
   rerunAsked = {project: projectId, step: step.id, corrections};
   const box = $("rerunConfirm");
   box.innerHTML = `<p>Opakování kroku „${esc(step.label)}“ zahodí <strong>${corrections} ${plural(corrections, "ruční opravu", "ruční opravy", "ručních oprav")}</strong>.
@@ -214,22 +218,23 @@ function askRerunConfirm(projectId, step, corrections) {
     <div class="confirm-actions"><button type="button" data-rerun-cancel>Zrušit</button>
     <button type="button" class="danger" data-rerun-confirm>Zahodit opravy a spustit znovu</button></div>`;
   box.querySelector("[data-rerun-cancel]").onclick = hideRerunConfirm;
-  box.querySelector("[data-rerun-confirm]").onclick = () => act(() => postRerun(projectId, step, corrections));
+  box.querySelector("[data-rerun-confirm]").onclick = () => act(() => postRerun(projectId, step, corrections, fresh));
   box.hidden = false;
   box.querySelector("[data-rerun-cancel]").focus();
 }
-async function rerunStep(projectId, step) {
+// fresh: the forced fresh rerun of a step that takes results over from earlier runs (step.fresh_rerun).
+async function rerunStep(projectId, step, fresh = false) {
   hideRerunConfirm();
   const impact = await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`);
-  if (impact.corrections) askRerunConfirm(projectId, step, impact.corrections);
-  else await postRerun(projectId, step, 0);
+  if (impact.corrections) askRerunConfirm(projectId, step, impact.corrections, fresh);
+  else await postRerun(projectId, step, 0, fresh);
 }
-async function postRerun(projectId, step, corrections) {
+async function postRerun(projectId, step, corrections, fresh = false) {
   try {
-    await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST", {discard_corrections: corrections});
+    await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST", {discard_corrections: corrections, fresh});
   } catch (e) {
     // The corrections changed since the count was shown (another tab): ask again with the new count.
-    if (e.status === 409 && e.data && e.data.corrections) return askRerunConfirm(projectId, step, e.data.corrections);
+    if (e.status === 409 && e.data && e.data.corrections) return askRerunConfirm(projectId, step, e.data.corrections, fresh);
     throw e;
   }
   hideRerunConfirm();
@@ -346,6 +351,7 @@ function openSettings() {
   $("settingsWebLookup").checked = p.settings.web_lookup !== false;
   $("settingsAutoApprove").checked = p.settings.layout_auto_approve === true;
   $("settingsAiReading").checked = p.settings.ai_reading === true;  // a project made before the switch: off
+  $("settingsAiParallel").value = p.settings.ai_reading_parallel;
   $("settingsDialog").showModal();
 }
 
@@ -358,7 +364,8 @@ async function saveSettings(event) {
     reconstruction_accept_confidence: Number($("settingsReconstruction").value),
     web_lookup: $("settingsWebLookup").checked,
     layout_auto_approve: $("settingsAutoApprove").checked,
-    ai_reading: $("settingsAiReading").checked});
+    ai_reading: $("settingsAiReading").checked,
+    ai_reading_parallel: Number($("settingsAiParallel").value)});
   $("settingsDialog").close();
   await refresh();
 }

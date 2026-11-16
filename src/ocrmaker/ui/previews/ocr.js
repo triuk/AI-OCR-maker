@@ -1,8 +1,8 @@
 "use strict";
 // Step "Čtení textu" preview. Local OCR: every word box coloured by Tesseract's confidence; hovering shows text and
-// confidence. AI reading: every region outlined with how it was read (model, time, tokens), every word box placed on
-// the ink, inferred words and estimated boxes marked apart; hovering an estimated box shows why ink placement could
-// not place it (ocrmaker/inkplacement.py).
+// confidence. AI reading: every region outlined with how it was read (model, time, tokens, whether the reading was
+// taken over from an earlier run), every word box placed on the ink, inferred words and estimated boxes marked apart;
+// hovering an estimated box shows why ink placement could not place it (ocrmaker/inkplacement.py).
 (function () {
   const {pageViewer, box} = window.ocrmaker;
   // Confidence bands, best first: [lowest confidence, CSS class, Czech legend label].
@@ -27,9 +27,11 @@
     const seconds = regions.reduce((sum, region) => sum + (region.seconds || 0), 0);
     const known = regions.filter(region => region.attempts).map(region => region.tokens);
     const total = known.includes(null) ? null : known.reduce((sum, value) => sum + value, 0);
+    const reused = regions.filter(region => region.reused).length;
     return `Strana ${page.index + 1}: ${count(overlay.words.length, "slovo", "slova", "slov")} přečetla AI `
       + `v ${count(regions.length, "oblasti", "oblastech", "oblastech")}, ${Math.round(seconds)} s, ${tokens(total)}`
-      + (estimated ? `, ${count(estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}` : "");
+      + (estimated ? `, ${count(estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}` : "")
+      + (reused ? `; převzato z dřívějšího čtení: ${count(reused, "oblast", "oblasti", "oblastí")}` : "");
   }
 
   function describe(overlay, page) {
@@ -48,7 +50,8 @@
     for (const region of overlay.regions || []) {
       box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
                         "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
-                          + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`}, layer);
+                          + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`
+                          + (region.reused ? "\npřevzato z dřívějšího čtení (beze změny výřezu)" : "")}, layer);
     }
     for (const word of overlay.words) {
       const kind = word.estimated ? AI.estimated : word.inferred ? AI.inferred : AI.read;

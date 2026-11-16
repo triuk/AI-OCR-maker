@@ -32,7 +32,10 @@ DEFAULTS = {
     # Step "Čtení textu": an AI reads every layout region (ADR 0007); off, Local OCR's text is the text. Meant to go
     # once AI reading is accepted.
     "ai_reading": True,
+    # How many layout regions an AI reads at once (1 to MAX_PARALLEL); only AI reading uses it.
+    "ai_reading_parallel": 4,
 }
+MAX_PARALLEL = 12
 
 # Settings stored before a setting existed take these values instead of its default: a project made before AI
 # reading keeps Local OCR.
@@ -77,6 +80,12 @@ def _switch(value):
     return value
 
 
+def _parallel(value):
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_PARALLEL:
+        raise ValueError(f"Souběžná AI čtení musí být celé číslo od 1 do {MAX_PARALLEL}.")
+    return value
+
+
 def _project_dictionary(value):
     """A list of words, or text with one word per line; kept NFC, stripped, without duplicates."""
     if isinstance(value, str):
@@ -108,6 +117,7 @@ VALIDATORS = {
     "web_lookup": _switch,
     "layout_auto_approve": _switch,
     "ai_reading": _switch,
+    "ai_reading_parallel": _parallel,
 }
 assert set(VALIDATORS) == set(DEFAULTS)
 
