@@ -1,7 +1,13 @@
 """Problem detector: finds the problem spots of a recognised page with local signals only.
 
-A problem spot is a word whose local reading is missing, partial or untrustworthy (see GLOSSARY.md). Each
-word of a page file (ocrmaker.words) is checked for these signals:
+A problem spot is a word whose reading is missing, partial or untrustworthy (see GLOSSARY.md). The signals
+below are tuned to Local OCR's mistakes and never judge the words of an AI reading (ADR 0007); there the only
+spots are its inferred words (`inferred_spots`):
+
+    inferred                the AI reading marked the word as not seen clearly (an inferred word); a doubtful
+                            reading with no confidence
+
+Each word of a Local OCR page file (ocrmaker.words) is checked for these signals:
 
     empty                   an empty word box: ink no reading covers (ocrmaker.inkgaps)
     partial_text            far fewer characters than the word box is wide: only part of the word was read
@@ -42,6 +48,7 @@ UNREADABLE = "unreadable"
 DOUBTFUL = "doubtful"
 KINDS = (UNREADABLE, DOUBTFUL)
 UNREADABLE_SIGNALS = ("empty", "partial_text", "adjoins_empty")
+INFERRED = "inferred"
 
 # Project settings holding the thresholds (Tesseract confidence, 0-100) and their defaults.
 THRESHOLDS = {"problem_unreadable_confidence": 40.0, "problem_doubtful_confidence": 70.0}
@@ -177,6 +184,14 @@ def detect(page: dict, *, language: str, unreadable_below: float, doubtful_below
             spots.append({"id": word["id"], "kind": UNREADABLE if unreadable else DOUBTFUL, "signals": signals,
                           "text": text, "confidence": word["confidence"], "bbox": word["bbox"], "line": line["id"]})
     return spots
+
+
+def inferred_spots(page: dict, regions: set[str]) -> list[dict]:
+    """The problem spots of the lines of a page file that an AI read (their region ids in `regions`): every
+    inferred word as a doubtful reading with the signal "inferred" and no confidence, in line and word order."""
+    return [{"id": word["id"], "kind": DOUBTFUL, "signals": [INFERRED], "text": word["text"], "confidence": None,
+             "bbox": word["bbox"], "line": line["id"]}
+            for line in page["lines"] if line.get("region") in regions for word in line["words"] if word.get("inferred")]
 
 
 def _height(line: dict) -> float:

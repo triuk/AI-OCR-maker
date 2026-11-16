@@ -2,9 +2,10 @@
 
 Everything here reads the committed results of the automatic steps through `ctx` (anything with
 `has_result(step id)` and `result(step id)`) plus the project's manual corrections (`ocrmaker.corrections`);
-nothing here runs a step or writes a result. The text is the one Export would write: Local OCR's words with
-the reconstruction records of every record step (`ocrmaker.transcription`, so Web lookup's records appear
-here as soon as it writes them) and the manual corrections applied, in reading order.
+nothing here runs a step or writes a result. The text is the one Export would write: the recognised words
+(Local OCR's or an AI reading's) with the reconstruction records of every record step (`ocrmaker.transcription`,
+so Web lookup's records appear here as soon as it writes them) and the manual corrections applied, in reading
+order.
 
 Queue (`queue`): one item per reconstruction record in force with status "unresolved", page by page in
 reading order: first the illegible markers (unreadable words), then the doubtful readings that kept their
@@ -17,7 +18,11 @@ by the accepted reconstructions:
      "page": 0, "ids": ["p1-w30"],   # 0-based page index; the OCR word ids the marker stands for
      "status": "unresolved", "reason": "low_confidence", "source": "ai",   # from the record
      "text": "[NEČITELNÉ]",          # what the export writes there now (a correction's text once corrected)
-     "hint": "čtv",                  # the partial reading (Local OCR's text of the ids), "" for an empty box
+     "hint": "čtv",                  # the page's reading of the ids (Local OCR's or the AI reading's), "" for
+                                     # an empty box
+     "signals": ["low_confidence"],  # why problem detection flagged the ids (ocrmaker.problems), e.g.
+                                     # "inferred" for an inferred word of an AI reading
+     "method": "local_ocr",          # who read the ids: "local_ocr" or "ai_reading" (ocrmaker.words)
      "candidate": "čtvrtek" | null,  # the last automatic attempt's words, joined
      "confidence": 40.0 | null, "bbox": [x0, y0, x1, y1],                  # the group's box, source page coords
      "context": {"before": "... Ve", "after": "proběhne beseda ..."},       # the neighbouring written words
@@ -33,8 +38,8 @@ on both sides is the same, or the two nearest words on one side (case and surrou
 Accepting a suggestion stores an ordinary text correction with source "suggestion".
 
 Page view (`page_view`): a page's text in reading order, every written word with the OCR word id a
-correction of it takes (`target`) and where its text comes from (`origin`: "ocr", "ai", "publisher", "web",
-"marker", "doubtful" or "manual"), plus the page's region notes (`notes`, as stored in ocrmaker.corrections).
+correction of it takes (`target`) and where its text comes from (`origin`: "ocr" (Local OCR), "ai_reading"
+(an AI reading), "ai" (AI reconstruction), "publisher", "web", "marker", "doubtful" or "manual"), plus the page's region notes (`notes`, as stored in ocrmaker.corrections).
 """
 from __future__ import annotations
 
@@ -47,7 +52,7 @@ from . import inkgaps, transcription
 from .pages import PREPARED_STEP, apply_rect, read_pages, union
 from .reconstruction import PUBLISHER_ERROR, UNRESOLVED, render_crop
 from .steps.export_step import reading_articles, reading_order
-from .words import OCR_STEP, read_page
+from .words import AI_READING, LOCAL_OCR, OCR_STEP, ai_read_regions, read_page
 
 # Written words shown before and after a queue item.
 CONTEXT_WORDS = 12
@@ -68,6 +73,9 @@ class Page:
         self.index = index
         self.recognised = read_page(ctx.result(OCR_STEP), index) or {"index": index, "lines": []}
         self.ocr = {word["id"]: word for line in self.recognised["lines"] for word in line["words"]}
+        regions = ai_read_regions(self.recognised)
+        self.ai_read = {word["id"] for line in self.recognised["lines"] if line.get("region") in regions
+                        for word in line["words"]}
         self.records = transcription.records(ctx, index)
         self.record_of = {word_id: record for record in self.records for word_id in record["ids"]}
         self.corrections = layer.text_corrections(corrections, index)
@@ -105,7 +113,7 @@ class Page:
             return "manual"
         record = self.record_of.get(word_id)
         if record is None:
-            return "ocr"
+            return AI_READING if word_id in self.ai_read else "ocr"
         if record["status"] == UNRESOLVED:
             return MARKER_ITEM if shows_marker(record) else DOUBTFUL_ITEM
         if record.get("source") == "web":
@@ -176,6 +184,9 @@ def _item(page: Page, record: dict, kind: str) -> dict:
             "hint": " ".join(page.ocr[word_id]["text"] for word_id in ids if page.ocr[word_id]["text"]),
             "candidate": " ".join(record["candidate"]) if record.get("candidate") else None,
             "confidence": record.get("confidence"), "bbox": page.box(ids), "context": page.context(ids),
+            "signals": list(dict.fromkeys(signal for spot in (record.get("input") or {}).get("spots", [])
+                                          for signal in spot["signals"])),
+            "method": AI_READING if ids[0] in page.ai_read else LOCAL_OCR,
             "correction": correction, "suggestion": None}
 
 

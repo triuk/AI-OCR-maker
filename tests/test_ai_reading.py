@@ -1,4 +1,5 @@
-"""Seam 1 with real Tesseract and printed pages: AI reading of every layout region to the OCR PDF (#37, ADR 0007).
+"""Seam 1 with real Tesseract and printed pages: AI reading of every layout region to the OCR PDF (#37, ADR 0007),
+its inferred words as problem spots through AI reconstruction and manual review (#38).
 
 The reading model is scripted (purpose "ai_reading_boxes") by PrintedReading, which answers with the printed ground
 truth of the region it is shown, with word boxes as imprecise as an AI's; ink placement has to find the real ones.
@@ -13,7 +14,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from fakes import SCRIPTED_USAGE, default_provider, run_and_export
+from fakes import SCRIPTED_USAGE, answer_spots, default_provider, run_and_export
 from layout_pdfs import CROSSING, CROSSING_READING, printed_layout_words, printed_pdf
 from conftest import TOKEN
 from ocrmaker import aireading, regions, settings
@@ -490,3 +491,71 @@ def test_a_failed_region_does_not_lose_the_readings_of_the_others_and_a_new_run_
     assert step(project, "ocr")["state"] == "done"
     assert len(provider.requests_for(PURPOSE)) == 5
     assert reused(workflow, project_id) == {"p1-r1": True, "p1-r2": False, "p1-r3": True, "p1-r4": True}
+
+
+# Inferred words (#38): the AI marks two planted words as not seen clearly. Reconstruction reads the first in the print
+# confidently as SETTLED_AS; it is not sure of the second, which stays unresolved.
+SETTLED, SETTLED_AS, DOUBTED = "Rych4ald", "Rychvald", "Zbrdlíkov"
+
+
+def reconstruct_inferred(request):
+    """Reconstruction reads SETTLED as SETTLED_AS and DOUBTED unsurely; any other spot as read."""
+    readings = {spot["id"]: {"text": SETTLED_AS} if spot["reading"] == SETTLED else {"text": DOUBTED, "confidence": 40}
+                for spot in request.data["spots"] if spot["reading"] in (SETTLED, DOUBTED)}
+    return answer_spots(readings)(request)
+
+
+@pytest.fixture(scope="module")
+def inferred(tmp_path_factory, binding_pdf):
+    """A project whose AI reading marks SETTLED and DOUBTED as inferred, run and exported."""
+    provider = default_provider().on("reconstruction", reconstruct_inferred)
+    workflow, project_id, provider = ai_project(tmp_path_factory.mktemp("inferred"), binding_pdf, provider=provider,
+                                                inferred=(SETTLED, DOUBTED))
+    return workflow, project_id, run_and_export(workflow, project_id), provider
+
+
+def test_every_inferred_word_and_no_other_word_is_a_doubtful_reading_the_ai_did_not_see_clearly(inferred):
+    workflow, project_id, _, _ = inferred
+
+    spots = workflow.overlay(project_id, "problems", 0)["spots"]
+
+    assert [(spot["text"], spot["kind"], spot["signals"], spot["confidence"]) for spot in spots] == [
+        (SETTLED, "doubtful", ["inferred"], None), (DOUBTED, "doubtful", ["inferred"], None)]
+
+
+def test_reconstruction_reads_an_inferred_word_in_the_print_and_its_accepted_reading_is_exported(inferred):
+    workflow, project_id, project, provider = inferred
+
+    [request] = provider.requests_for("reconstruction")
+    assert [(spot["reading"], spot["kind"], spot["signals"], spot["confidence"]) for spot in request.data["spots"]] == [
+        (SETTLED, "doubtful", ["inferred"], None), (DOUBTED, "doubtful", ["inferred"], None)]
+    assert "local OCR" not in request.instructions and "local reading" not in request.instructions
+    assert "AI reading" in request.instructions and "signal inferred" in request.instructions
+    assert "Read letter by letter" in request.instructions  # ADR 0001's rules stay
+    assert step(project, "export")["state"] == "done"
+    exported = [text for text, _ in exported_words(workflow, project_id)]
+    assert exported == [SETTLED_AS if text == SETTLED else text for text, _ in printed_words(BINDING_TEXT)]
+
+
+def test_an_unresolved_inferred_word_keeps_the_ai_reading_in_the_export_and_is_listed_in_manual_review(inferred):
+    workflow, project_id, _, _ = inferred
+
+    assert DOUBTED in [text for text, _ in exported_words(workflow, project_id)]
+    [markdown] = [item["name"] for item in workflow.outputs(project_id) if item["name"].endswith(".md")]
+    article = workflow.output(project_id, markdown).read_text(encoding="utf-8")
+    assert f"malíř {DOUBTED} se" in article and f"obci {SETTLED_AS} přijede" in article
+    [item] = workflow.review_queue(project_id)["items"]
+    assert (item["kind"], item["text"], item["hint"], item["reason"]) == ("doubtful", DOUBTED, DOUBTED,
+                                                                          "low_confidence")
+    assert (item["signals"], item["method"]) == (["inferred"], "ai_reading")
+
+
+def test_manual_review_says_an_ai_read_word_comes_from_the_ai_reading(inferred):
+    workflow, project_id, _, _ = inferred
+
+    view = workflow.review_page(project_id, 0)
+
+    origins = {word["text"]: word["origin"] for article in view["articles"] for block in article["blocks"]
+               for line in block["lines"] for word in line}
+    assert (origins["Obecní"], origins[SETTLED_AS], origins[DOUBTED]) == ("ai_reading", "ai", "doubtful")
+    assert "ocr" not in origins.values()

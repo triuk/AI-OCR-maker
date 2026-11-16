@@ -1,6 +1,6 @@
 "use strict";
 // Problem detection step preview: unreadable words and doubtful readings in two colours; hovering shows the
-// local reading, confidence and why the word was flagged.
+// reading, its confidence (Local OCR only) and why the word was flagged.
 (function () {
   const {pageViewer, box} = window.ocrmaker;
   const KINDS = {
@@ -20,6 +20,7 @@
     odd_symbols: "neobvyklé znaky",
     joins_next_line: "pokračuje na dalším řádku bez spojovníku",
     context: "nedává smysl ve větě",
+    inferred: "AI neviděla jasně",
   };
   const percent = value => `${Math.round(value)} %`;
 
