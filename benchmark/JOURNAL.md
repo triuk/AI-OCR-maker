@@ -90,6 +90,43 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-15 ai-reading-checks (experiment, issue #32; nothing in the program changed; guard G1 passes, narrow witness fails)
+Hypothesis: (1) a check of F4's result keeps A where background misfires in the binding shadow without losing F4's
+gain on screens and dark bands; (2) raw Local OCR as a narrow second witness (only confident dictionary words)
+catches the AI's silent errors on clear print at a small share of the whole witness's needless flags. No AI
+request: stored answers of terra high with boxes (first document three runs with the reference, second document
+one run by eye). Throwaway `checks.py`, `page.py`, page and notes in `<benchmark dir>/experiments/ai-reading-checks/`.
+Fixed before (issue #32), each from an existing rule: G1 = on a fired line F4 is kept only when no F4 box crosses the
+midpoint towards the nearest horizontally overlapping AI line (none: half a line height) or lies more than
+ACCENT_GAP (0.15) line heights outside the region, else the whole line keeps A; W = a disagreement is marked only
+where Local OCR's side is one hunspell dictionary word (no digit or symbol; a line-end half joined with the next
+line) with confidence >= edgeband.TRUSTED_CONFIDENCE (96); numbers, symbols and punctuation never. G1 was designed
+from the description of the p1-r2 failure, the first document only measured; nothing tuned on a number.
+G1: first document identical to F4 in every region and run (no line reverted; hard 23 / 23 / 23, control 0 / 0 / 1,
+p6-r9 4, p1-r12 0, right words lost by placing 1 / 0 / 0). Second document: p1-r2's two false lines go back to A
+(their F4 boxes outgrow both line and region), p6-r10 and p6-r12 keep F4. Passes; the second way (telling a
+shadow's gradient from a screen) was not needed.
+W (first document, three runs; hard): silent errors caught beyond the AI's own marks 1 / 1 / 0 (only "Církví" for
+"Církvi") against 5 / 5 / 6 for marks or Local OCR; needless marks added 1 / 1 / 1 (0.06 per 100 words) against 117 /
+114 / 115 (6.9). Control: no silent error; W adds nothing. Criterion (at least a third of the whole witness's catches,
+at most one needless mark per 100 words): catches fail, needless pass. Second document: no mark; the two known
+silent errors have confidence 92.8 ("nevydařila") and 91.0 ("líst-kem").
+Disagreements by kind (hard, three runs; groups / AI wrong / of them unmarked): Local OCR a confident dictionary word
+5 / 2 / 2, a dictionary word below 96: 95 / 13 / 2, numbers and symbols 199 / 24 / 1, punctuation only 27 / 2 / 0,
+Local OCR no dictionary word 287 / 45 / 9, several words or one side empty 110 / 12 / 2. So only 4 of the 17 silent
+errors lie where Local OCR reads a dictionary word; the rest are names and diacritic variants ("Štolička" /
+"Gtolička", "Rychvaldě"), a half garbled at the faded edge ("připra-" + "Wnost"), a number (423 / 623) and a
+missing word. Post hoc, not the criterion: no threshold catches more than 4; at 90 the second document marks both
+known errors and three shadow fragments ("li" of "držiteli", "ní", "Bol"). Every needless W mark is a Local OCR
+fragment of a longer word that happens to be a dictionary word.
+Verdict (user saw `checks.html`, 2026-11-16): boxes visually acceptable; the left part of p1-r12 (grey screen,
+darker towards the left edge) still not ideal. G1 kept with F4; W dropped: Local OCR is no useful text witness
+for the AI's silent errors, narrow or whole.
+Next: general fixes only, measured on stored answers: F4's threshold from the background measured along the line
+instead of once per line (the screen's and the shadow's level vary along it: p1-r12's left part); a reading by
+another model (stored sonnet medium text answers) as the witness for systematic errors. Then the experimental
+switch and ADR 0005 revisited.
+
 ### 2026-11-15 ai-reading-doc2 (experiment; nothing in the program changed; F4 holds on dark bands, the signal misfires in the binding shadow)
 Hypothesis: A + background → F4 of the round ink-boxes (terra high with boxes, word boxes from the ink along its
 lines, lines on a screen or a dark band measured on a normalised raster) holds on a second document. No reference
