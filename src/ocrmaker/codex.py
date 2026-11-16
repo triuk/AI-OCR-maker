@@ -18,8 +18,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .language import (DEFAULT_EFFORT, IMAGE_TYPES, MISSING_CLI, UNAUTHORIZED, UNREACHABLE_SERVER, USAGE_LIMIT, Completion,
-                       LanguageError, LanguageProvider, Request, child_environment, find_executable, run_process)
+from .language import (DEFAULT_EFFORT, IMAGE_TYPES, UNAUTHORIZED, UNREACHABLE_SERVER, USAGE_LIMIT, Completion,
+                       LanguageError, LanguageProvider, Request, child_environment, installed_executable,
+                       run_process)
 
 # Offered when Codex has not cached its model list yet (~/.codex/models_cache.json).
 FALLBACK_MODELS = [{"id": "gpt-6.1-sol", "label": "GPT-6.1-Sol"}, {"id": "gpt-6-astra", "label": "GPT-6-Astra"},
@@ -83,9 +84,7 @@ class CodexProvider(LanguageProvider):
 
     def complete(self, request: Request, *, model: str | None, stopped: Callable[[], bool],
                  effort: str | None = None) -> Completion:
-        executable = self._executable or find_executable("codex")
-        if not executable:
-            raise LanguageError(MISSING, code=MISSING_CLI)
+        executable = installed_executable("codex", self._executable, MISSING)
         self._require_subscription(executable)
         with tempfile.TemporaryDirectory(prefix="ocrmaker-codex-") as scratch:
             scratch = Path(scratch)
@@ -98,8 +97,7 @@ class CodexProvider(LanguageProvider):
         return self._answer(code, stdout, stderr, final)
 
     def require(self) -> None:
-        if not (self._executable or find_executable("codex")):
-            raise LanguageError(MISSING, code=MISSING_CLI)
+        installed_executable("codex", self._executable, MISSING)
 
     def _require_subscription(self, executable: str) -> None:
         with self._lock:

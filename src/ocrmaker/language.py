@@ -2,7 +2,8 @@
 
 A language provider (Claude through `claude -p`, Codex through `codex exec`) only supplies the connection.
 Steps talk to a LanguageSession bound to the project's settings, so they never know which provider answers
-(ADR 0002); a request may name its own provider, model and effort instead (AI reading's fixed models). Both providers run on the user's subscriptions: API-key variables never reach a child process.
+(ADR 0002); a request may name its own provider, model and effort instead (AI reading's fixed models). Both
+providers run on the user's subscriptions: API-key variables never reach a child process.
 
 A request is laid out for caching: the shared instructions (identical for every request of one kind in a
 run) go where the CLI caches them, and only the batch data and images vary.
@@ -182,6 +183,15 @@ def find_executable(name: str) -> str | None:
             return str(candidate)
         return shutil.which(override)
     return shutil.which(name)
+
+
+def installed_executable(name: str, executable: str | None, missing: str) -> str:
+    """The CLI a provider runs: its own `executable` when it was given one, else `find_executable(name)`;
+    LanguageError with code MISSING_CLI and the Czech message `missing` when there is none."""
+    found = executable or find_executable(name)
+    if not found:
+        raise LanguageError(missing, code=MISSING_CLI)
+    return found
 
 
 def child_environment(**extra: str) -> dict:

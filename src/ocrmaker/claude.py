@@ -18,9 +18,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .language import (DEFAULT_EFFORT, IMAGE_TYPES, MISSING_CLI, UNAUTHORIZED, UNREACHABLE_SERVER, USAGE_LIMIT, Completion,
+from .language import (DEFAULT_EFFORT, IMAGE_TYPES, UNAUTHORIZED, UNREACHABLE_SERVER, USAGE_LIMIT, Completion,
                        LanguageError, LanguageProvider, Request, canonical_json, child_environment, czech_time,
-                       find_executable, run_process)
+                       installed_executable, run_process)
 
 DEFAULT_MODEL = "sonnet"
 MODELS = [{"id": "sonnet", "label": "Sonnet"}, {"id": "opus", "label": "Opus"}, {"id": "fable", "label": "Fable"},
@@ -73,14 +73,11 @@ class ClaudeProvider(LanguageProvider):
         return DEFAULT_MODEL
 
     def require(self) -> None:
-        if not (self._executable or find_executable("claude")):
-            raise LanguageError(MISSING, code=MISSING_CLI)
+        installed_executable("claude", self._executable, MISSING)
 
     def complete(self, request: Request, *, model: str | None, stopped: Callable[[], bool],
                  effort: str | None = None) -> Completion:
-        executable = self._executable or find_executable("claude")
-        if not executable:
-            raise LanguageError(MISSING, code=MISSING_CLI)
+        executable = installed_executable("claude", self._executable, MISSING)
         self._require_subscription(executable)
         with tempfile.TemporaryDirectory(prefix="ocrmaker-claude-") as scratch:
             # A file, not an argument: shared instructions may exceed the command-line limit.
