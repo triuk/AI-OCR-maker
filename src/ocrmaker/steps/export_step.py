@@ -98,9 +98,9 @@ class ExportStep(Step):
 
         This is the only place where Export takes a word's text, for the OCR PDF and the article text alike.
         Each OCR word id maps to the words written in its place, in recognition order: the word itself with
-        Local OCR's text, or what the reconstruction records settled (`ocrmaker.transcription`): the
-        reconstructed text, the illegible marker, no word for a box merged into its neighbour, several words
-        for a split box. Manual corrections (`ocrmaker.corrections`, ADR 0004), as manual review handed them
+        its recognised text (Local OCR's or the AI reading's), or what the reconstruction records settled
+        (`ocrmaker.transcription`): the reconstructed text, the illegible marker, no word for a box merged into
+        its neighbour, several words for a split box. Manual corrections (`ocrmaker.corrections`, ADR 0004), as manual review handed them
         over in its result, are applied last. Expand a line of word ids with `transcription.expand(words, ids)`.
         """
         return corrections.apply(transcription.page_words(ctx, recognised), recognised, manual_corrections(ctx))

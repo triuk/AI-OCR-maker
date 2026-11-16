@@ -30,9 +30,10 @@ and one page file per page, `pages/page-0001.json`:
         "lines": [["p1-w1", "p1-w2"], ...]}]} # word ids: lines top to bottom, words left to right;
                                              # a table's lines are its rows, read across the cells
 
-Blocks hold word ids only; the words' text and boxes stay in the Local OCR result (`ocrmaker.words`), so
-later reconstructions and corrections apply to them without touching the layout. Geometry is computed on
-the page as displayed (`pages.display_matrix`) and stored in source page coordinates.
+Blocks hold word ids only; the words' text and boxes stay in the recognised words (`ocrmaker.words`: Local
+OCR's or the AI reading's), so later reconstructions and corrections apply to them without touching the
+layout. Geometry is computed on the page as displayed (`pages.display_matrix`) and stored in source page
+coordinates.
 """
 from __future__ import annotations
 

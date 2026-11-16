@@ -1,22 +1,22 @@
 """Transcription: what each recognised word says once the automatic steps have settled its problem spots.
 
-Local OCR's words are the base. Steps that settle problem spots (AI reconstruction, then Web lookup)
-store reconstruction records (format in `ocrmaker.reconstruction`); each record covers one or more marked word
-ids and says which words replace them: the reconstructed text in locally measured word boxes, the
-illegible marker `[NEČITELNÉ]` (an unresolved unreadable word), or the printed text kept as it is (a
-publisher error, an unresolved doubtful reading). This module applies
-them, in step order, so that every output takes the same text:
+The recognised words are the base (`ocrmaker.words`: Local OCR's, or the AI reading's in an AI-read region,
+ADR 0007). Steps that settle problem spots (AI reconstruction, then Web lookup) store reconstruction records
+(format in `ocrmaker.reconstruction`); each record covers one or more marked word ids and says which words
+replace them: the reconstructed text in locally measured word boxes, the illegible marker `[NEČITELNÉ]` (an
+unresolved unreadable word), or the printed text kept as it is (a publisher error, an unresolved doubtful
+reading). This module applies them, in step order, so that every output takes the same text:
 
     words = page_words(ctx, recognised)   # {OCR word id: [words written in its place]}
 
 `ctx` is anything with `has_result(step id)` and `result(step id)` (a StepContext). Each value is a list of
 {"id", "text", "bbox"}: usually the one word itself, none for a box merged into its neighbour (the merged
 word sits under the group's first id), several for a split box. A line of OCR word ids is expanded with
-`expand(words, ids)`. Words no record covers are Local OCR's, unchanged (ADR 0001).
+`expand(words, ids)`. Words no record covers are the recognised words, unchanged (ADR 0001).
 
 Layering: the steps in `RECORD_STEPS` are applied in order. A later step's record replaces every earlier
-record it shares an id with; ids of a replaced record that the later one does not cover fall back to Local
-OCR's word. Manual corrections (ADR 0004) are applied after this, at Export.
+record it shares an id with; ids of a replaced record that the later one does not cover fall back to the
+recognised word. Manual corrections (ADR 0004) are applied after this, at Export.
 """
 from __future__ import annotations
 
