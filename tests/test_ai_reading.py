@@ -353,6 +353,8 @@ def test_the_number_of_concurrent_readings_is_validated_and_offered_in_the_proje
             422, "Souběžná AI čtení musí být celé číslo od 1 do 12."), wrong
     page = client.get("/").text + client.get("/app.js").text
     assert 'id="settingsAiParallel"' in page and 'ai_reading_parallel: Number($("settingsAiParallel").value)' in page
+    assert client.get("/api/projects").json()["choices"]["ai_reading"] == {"model": "Codex gpt-6.1-terra",
+                                                                           "max_parallel": 12}
 
 
 def test_the_settings_dialog_of_a_project_made_before_the_ai_reading_settings_shows_their_effective_values(

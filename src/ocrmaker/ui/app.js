@@ -353,6 +353,8 @@ function openSettings() {
   $("settingsAutoApprove").checked = p.settings.layout_auto_approve === true;
   $("settingsAiReading").checked = p.settings.ai_reading === true;  // a project made before the switch: off
   $("settingsAiParallel").value = p.settings.ai_reading_parallel;
+  $("settingsAiReadingModel").textContent = (choices.ai_reading || {}).model || "";
+  $("settingsAiParallel").max = (choices.ai_reading || {}).max_parallel || "";
   $("settingsDialog").showModal();
 }
 

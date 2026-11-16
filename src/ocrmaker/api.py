@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import settings as project_settings
+from . import aireading, providers, settings as project_settings
 from .errors import ConfirmationRequired, Conflict
 from .reconstruction import MARKER
 from .steps import STEPS
@@ -74,7 +74,7 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
         return {"projects": workflow.list(),
                 "steps": [{"id": d.id, "label": d.label, "manual": d.manual,
                            "preview": (UI / "previews" / f"{d.id}.js").is_file()} for d in STEPS],
-                "choices": project_settings.choices()}
+                "choices": project_settings.choices() | {"ai_reading": _ai_reading()}}
 
     @app.post("/api/projects", status_code=201)
     def create(source: UploadFile = File(...), name: str = Form(""), language: str = Form("")):
@@ -282,3 +282,10 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
     # Must stay last: it catches every path not matched above.
     app.mount("/", StaticFiles(directory=UI, html=True), name="ui")
     return app
+
+
+def _ai_reading() -> dict:
+    """What the settings dialog says of AI reading: its fixed model and the most regions read at once."""
+    reading = aireading.READING
+    return {"model": f"{providers.CATALOG[reading['provider']].label} {reading['model']}",
+            "max_parallel": project_settings.MAX_PARALLEL}
