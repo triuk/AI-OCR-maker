@@ -1,7 +1,7 @@
 "use strict";
 // Step "Čtení textu" preview. Local OCR: every word box coloured by Tesseract's confidence; hovering shows text and
-// confidence. AI reading: every region outlined with how it was read (model, time, tokens, whether the reading was
-// taken over from an earlier run), every word box placed on the ink, inferred words and estimated boxes (no ink found
+// confidence. AI reading: every region outlined with how it was read (model, time, tokens, attempts and why earlier
+// answers were refused, whether the reading was taken over from an earlier run), every word box placed on the ink, inferred words and estimated boxes (no ink found
 // along the line, ocrmaker/inkplacement.py) marked apart.
 (function () {
   const {pageViewer, box} = window.ocrmaker;
@@ -51,6 +51,8 @@
       box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
                         "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
                           + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`
+                          + (region.attempts > 1 ? `\n${count(region.attempts, "pokus", "pokusy", "pokusů")}, odmítnuto:${(region.rejected || []).join("; ")}`
+                             : "")
                           + (region.reused ? "\npřevzato z dřívějšího čtení (beze změny výřezu)" : "")}, layer);
     }
     for (const word of overlay.words) {

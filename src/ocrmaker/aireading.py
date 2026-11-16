@@ -10,6 +10,11 @@ crop pixels, which only points at the word's line: ink placement (`ocrmaker.inkp
 An answer is parsed by `parse_reading`: an answer that does not have the schema's shape raises Malformed. A word text
 holding spaces becomes several words sharing its box along x by their numbers of characters, an empty one gives no
 word, and a line without words is dropped. Swapped box corners are put right; nothing else is repaired.
+
+An answer is incomplete (`incomplete`, the INCOMPLETE rule) when it holds fewer than half as many words as Local OCR
+read in the region (its words with text): the AI gave up part way. When Local OCR read nothing, every answer is
+complete. An invalid answer (not JSON, or Malformed) and an incomplete one are no reading: the step asks again, up
+to ATTEMPTS requests for a region in all (`ocrmaker.steps.ocr_step`).
 """
 from __future__ import annotations
 
@@ -24,13 +29,17 @@ import numpy
 import pymupdf
 
 from .inkgaps import load_grey
-from .language import LanguageSession
+from .language import LanguageSession, normalized_usage
 from .pages import Matrix, apply_rect, invert, multiply, upright
 from .regions import region_degrees
 
 # The measured reading: provider, model and reasoning effort, and the request purpose.
 READING = {"provider": "codex", "model": "gpt-6.1-terra", "effort": "high"}
 PURPOSE = "ai_reading_boxes"
+# An answer with fewer words than this share of Local OCR's words in the region is incomplete.
+INCOMPLETE = 0.5
+# Requests for one region in a run before it counts as failed.
+ATTEMPTS = 5
 
 TEXT_INSTRUCTIONS = """\
 You transcribe a piece of a scanned Czech printed periodical. The attached image is one layout region of a page \
@@ -75,7 +84,9 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lines"]
 
 
 class Malformed(ValueError):
-    """An answer that does not have the schema's shape."""
+    """An answer that does not have the schema's shape; `usage` is what its request used (None when unknown)."""
+
+    usage: dict | None = None
 
 
 @dataclass
@@ -130,7 +141,7 @@ def region_crop(grey: numpy.ndarray, raster: dict, region: dict) -> Crop:
 # prompt, schema and model, and the form of the stored reading. A change to any of them makes every region be read
 # again; the witness reading (slice 2) adds its own entry.
 REQUESTS = {"reading": {"purpose": PURPOSE, "instructions": INSTRUCTIONS, "schema": SCHEMA, **READING}}
-STORED_FORM = 1
+STORED_FORM = 2
 
 
 def reading_key(crop: Crop, requests: dict | None = None) -> str:
@@ -183,6 +194,31 @@ def read_region(language: LanguageSession, image: Path, size: tuple[int, int]) -
     started = time.monotonic()
     answer = language.ask(INSTRUCTIONS, {"image_width": size[0], "image_height": size[1]}, schema=SCHEMA,
                           images=[image], purpose=PURPOSE, **READING)
-    return {"lines": parse_reading(answer.data), "provider": answer.provider, "model": answer.model,
-            "effort": READING["effort"], "usage": answer.usage, "seconds": round(time.monotonic() - started, 3),
-            "attempts": 1}
+    try:
+        lines = parse_reading(answer.data)
+    except Malformed as exc:
+        exc.usage = answer.usage
+        raise
+    return {"lines": lines, "provider": answer.provider, "model": answer.model, "effort": READING["effort"],
+            "usage": answer.usage, "seconds": round(time.monotonic() - started, 3), "attempts": 1}
+
+
+def word_count(lines: list[list[dict]]) -> int:
+    return sum(len(line) for line in lines)
+
+
+def incomplete(lines: list[list[dict]], local_words: int) -> bool:
+    """Whether a parsed answer holds fewer than INCOMPLETE of the words Local OCR read in the region."""
+    return word_count(lines) < INCOMPLETE * local_words
+
+
+def summed_usage(usages) -> dict | None:
+    """The usage of several requests together; unknown (None) when any one's is."""
+    usages = list(usages)
+    if not usages or any(usage is None for usage in usages):
+        return None
+    summed = {}
+    for name in ("input", "cached_input", "output", "reasoning"):
+        values = [usage.get(name) for usage in usages]
+        summed[name] = None if any(value is None for value in values) else sum(values)
+    return normalized_usage(summed)

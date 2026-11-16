@@ -1,5 +1,6 @@
 """Seam 1 with real Tesseract and printed pages: AI reading of every layout region to the OCR PDF (#37, ADR 0007),
-its inferred words as problem spots through AI reconstruction and manual review (#38).
+its inferred words as problem spots through AI reconstruction and manual review (#38), regions read concurrently
+and reused (#39), retried and paused (#40).
 
 The reading model is scripted (purpose "ai_reading_boxes") by PrintedReading, which answers with the printed ground
 truth of the region it is shown, with word boxes as imprecise as an AI's; ink placement has to find the real ones.
@@ -21,6 +22,7 @@ from ocrmaker import aireading, regions, settings
 from ocrmaker.api import create_api
 from ocrmaker.codex import MISSING as CODEX_MISSING
 from ocrmaker.codex import CodexProvider
+from ocrmaker.language import USAGE_LIMIT, LanguageError
 from ocrmaker.pages import PREPARED_STEP, apply_rect, invert, read_pages
 from ocrmaker.steps import implementations
 from ocrmaker.store import ProjectStore
@@ -335,17 +337,6 @@ def test_a_word_answered_with_a_space_becomes_two_words_each_on_its_ink(tmp_path
     assert [text for (text, box), (_, ink) in zip(exported[:2], printed) if not on_ink(box, ink)] == []
 
 
-def test_an_answer_without_the_reading_form_fails_the_step_naming_the_region(tmp_path, binding_pdf):
-    workflow, project_id, _ = ai_project(tmp_path, binding_pdf, slip=lambda answer: {"lines": [{"words": [
-        {"text": "Obecní", "inferred": False, "bbox": [1, 2, 3]}]}]})
-
-    project = workflow.run(project_id)
-
-    ocr = step(project, "ocr")
-    assert ocr["state"] == "failed"
-    assert ocr["message"].startswith("AI vrátila čtení oblasti p1-r1 v chybném tvaru")
-
-
 def test_the_number_of_concurrent_readings_is_validated_and_offered_in_the_project_settings(client, source_pdf):
     project = upload(client, source_pdf).json()
     url = f"/api/projects/{project['id']}/settings"
@@ -472,25 +463,125 @@ def test_the_forced_fresh_reading_from_the_step_preview_reads_every_region_again
     assert len(provider.requests_for(PURPOSE)) == 8
 
 
-def test_a_failed_region_does_not_lose_the_readings_of_the_others_and_a_new_run_reads_only_it(tmp_path, crossing_pdf):
-    broken = {"p1-r2"}
+def first_line(answer):
+    """An answer that broke off early: only its first line."""
+    return {"lines": answer["lines"][:1]}
 
-    def answer(request, reading):
-        region, _ = reading._region(request.images[0])
-        return {"lines": [{"words": [{"text": "x"}]}]} if region["id"] in broken else reading(request)
-    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=answer)
+
+def shouted(answer):
+    """The answer with every word in capitals, which tells its text from any other reading's."""
+    for line in answer["lines"]:
+        for word in line["words"]:
+            word["text"] = word["text"].upper()
+    return answer
+
+
+def test_an_incomplete_answer_is_read_again_and_the_complete_one_is_the_reading_after_two_attempts(
+        tmp_path, binding_pdf):
+    answers = iter([first_line, shouted])
+    workflow, project_id, provider = ai_project(tmp_path, binding_pdf, steps=LOCAL,
+                                                answer=lambda request, reading: next(answers)(reading(request)))
 
     project = workflow.run(project_id)
-    assert step(project, "ocr")["state"] == "failed"
-    assert step(project, "ocr")["message"].startswith("AI vrátila čtení oblasti p1-r2 v chybném tvaru")
-    assert len(provider.requests_for(PURPOSE)) == 4
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 2
+    assert [text for text, *_ in read_words(workflow, project_id)] == [
+        text.upper() for text, _ in printed_words(BINDING_TEXT)]
+    [region] = workflow.overlay(project_id, "ocr", 0)["regions"]
+    assert region["attempts"] == 2
+    assert region["tokens"] == 2 * (SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"])
+    [row] = [line for line in workflow.report_summary(project_id).splitlines() if line.startswith("| 1 | p1-r1 |")]
+    assert row.endswith(" | 2 |")  # the last column: attempts
+    assert workflow.report(project_id)["sections"]["ocr"]["pages"][0]["regions"][0]["attempts"] == 2
+
+
+@pytest.mark.parametrize("invalid", ["Tady je text oblasti.", {"lines": [{"words": [{"text": "Obecní"}]}]}],
+                         ids=["not json", "not the reading form"])
+def test_an_invalid_answer_is_read_again(tmp_path, binding_pdf, invalid):
+    answers = iter([lambda request, reading: invalid, lambda request, reading: reading(request)])
+    workflow, project_id, provider = ai_project(tmp_path, binding_pdf, steps=LOCAL,
+                                                answer=lambda request, reading: next(answers)(request, reading))
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert [text for text, *_ in read_words(workflow, project_id)] == [text for text, _ in printed_words(BINDING_TEXT)]
+    assert workflow.overlay(project_id, "ocr", 0)["regions"][0]["attempts"] == 2
+
+
+class Asked:
+    """The reading model of the crossing page that records which region each request showed and lets
+    `answer(region id, reading of the request)` stand in for the reading."""
+
+    def __init__(self, answer=None):
+        self.regions: list[str] = []
+        self.answer = answer or (lambda region, reading: reading)
+        self._lock = threading.Lock()
+
+    def __call__(self, request, reading):
+        region, _ = reading._region(request.images[0])
+        with self._lock:
+            self.regions.append(region["id"])
+        return self.answer(region["id"], reading(request))
+
+    def counts(self) -> dict[str, int]:
+        return {region: self.regions.count(region) for region in sorted(set(self.regions))}
+
+
+def test_five_incomplete_answers_pause_the_step_naming_the_region_and_a_rerun_reads_only_that_region(
+        tmp_path, crossing_pdf):
+    broken = {"p1-r2"}
+    asked = Asked(lambda region, reading: first_line(reading) if region in broken else reading)
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=asked)
+
+    project = workflow.run(project_id)
+
+    ocr = step(project, "ocr")
+    assert ocr["state"] == "failed"
+    assert asked.counts() == {"p1-r1": 1, "p1-r2": 5, "p1-r3": 1, "p1-r4": 1}
+    assert ocr["message"].startswith("AI nepřečetla celou oblast p1-r2 ani na 5 pokusů")
+    assert "Rozvržení" in ocr["message"] and "Spusťte krok znovu" in ocr["message"]
+    assert ocr["action"] == "read_failed_regions"
+    with TestClient(create_api(workflow, token=TOKEN), headers={"X-Ocrmaker-Token": TOKEN}) as client:
+        assert "read_failed_regions" in client.get("/app.js").text
+    assert workflow.overlay(project_id, "ocr", 0) is None  # neither Local OCR's text nor a partial reading
+    assert "p1-r2" in workflow.report_summary(project_id)
     broken.clear()
 
     project = workflow.run(project_id)
 
     assert step(project, "ocr")["state"] == "done"
-    assert len(provider.requests_for(PURPOSE)) == 5
+    assert asked.counts() == {"p1-r1": 1, "p1-r2": 6, "p1-r3": 1, "p1-r4": 1}
     assert reused(workflow, project_id) == {"p1-r1": True, "p1-r2": False, "p1-r3": True, "p1-r4": True}
+    printed = [text for text, _ in printed_layout_words(CROSSING)]
+    assert sorted(text for text, *_ in read_words(workflow, project_id)) == sorted(printed)
+
+
+def test_a_usage_limit_fails_the_step_at_once_and_a_new_run_does_not_read_the_stored_regions_again(
+        tmp_path, crossing_pdf):
+    limited = LanguageError("Byl vyčerpán limit použití AI. Zkuste to později.", code=USAGE_LIMIT)
+    broken = {"p1-r2"}
+
+    def answer(region, reading):
+        if region in broken:
+            raise limited
+        return reading
+    asked = Asked(answer)
+    workflow, project_id, provider = crossing_project(tmp_path, crossing_pdf, answer=asked,
+                                                      settings={"ai_reading_parallel": 1})
+
+    project = workflow.run(project_id)
+
+    assert (step(project, "ocr")["state"], step(project, "ocr")["message"]) == ("failed", str(limited))
+    assert asked.counts() == {"p1-r1": 1, "p1-r2": 1}  # not retried; the regions not asked yet are not sent
+    broken.clear()
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert asked.counts() == {"p1-r1": 1, "p1-r2": 2, "p1-r3": 1, "p1-r4": 1}
+    assert reused(workflow, project_id) == {"p1-r1": True, "p1-r2": False, "p1-r3": False, "p1-r4": False}
 
 
 # Inferred words (#38): the AI marks two planted words as not seen clearly. Reconstruction reads the first in the print

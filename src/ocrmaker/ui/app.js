@@ -5,7 +5,8 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;"
 const STATE_LABELS = {pending: "Čeká", running: "Probíhá", done: "Hotovo", warning: "Hotovo s varováním", failed: "Selhalo"};
 const POLL_INTERVAL = 1500;
 // What a stopped step may offer (its state's "action"): the button label and the API operation it posts.
-const STEP_ACTIONS = {remove_text_layer: {label: "Odstranit textovou vrstvu a pokračovat", path: "text-layer/remove"}};
+const STEP_ACTIONS = {remove_text_layer: {label: "Odstranit textovou vrstvu a pokračovat", path: "text-layer/remove"},
+                      read_failed_regions: {label: "Dočíst chybějící oblasti", path: "run"}};
 let token = "", projects = [], steps = [], choices = {}, currentId = null, selectedStep = null;
 let refreshBusy = false, toastTimer;
 
