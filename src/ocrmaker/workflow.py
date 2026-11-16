@@ -793,9 +793,10 @@ class Workflow:
                 lock.release()
 
     def _view(self, project: dict) -> dict:
-        """The project as callers see it: step states in workflow order with their Czech labels."""
+        """The project as callers see it: step states in workflow order with their Czech labels, and its settings
+        in effect (a setting the project was stored without has the value a run uses)."""
         steps = [{"id": d.id, "label": d.label, "manual": d.manual, "implemented": d.id in self.steps,
                   "fresh_rerun": self.steps[d.id].fresh_rerun if d.id in self.steps else None,
                   **project["steps"].get(d.id, _pending_step())} for d in STEPS]
         return ({key: value for key, value in project.items() if key != "steps"}
-                | {"steps": steps, "running": self.running(project["id"]), "layout": project.get("layout")})
+                | {"settings": project_settings.merged(project["settings"], {}), "steps": steps, "running": self.running(project["id"]), "layout": project.get("layout")})

@@ -352,6 +352,21 @@ def test_the_number_of_concurrent_readings_is_validated_and_offered_in_the_proje
     assert 'id="settingsAiParallel"' in page and 'ai_reading_parallel: Number($("settingsAiParallel").value)' in page
 
 
+def test_the_settings_dialog_of_a_project_made_before_the_ai_reading_settings_shows_their_effective_values(
+        client, workflow, source_pdf):
+    project_id = upload(client, source_pdf).json()["id"]
+    workflow.store.mutate(project_id, lambda project: [project["settings"].pop(key)
+                                                       for key in ("ai_reading", "ai_reading_parallel")])
+
+    [shown] = client.get("/api/projects").json()["projects"]
+
+    assert (shown["settings"]["ai_reading"], shown["settings"]["ai_reading_parallel"]) == (False, 4)
+    assert client.get(f"/api/projects/{project_id}/settings").json()["ai_reading_parallel"] == 4
+    # The dialog sends back what it shows; saving it unchanged succeeds.
+    saved = client.put(f"/api/projects/{project_id}/settings", json=shown["settings"])
+    assert saved.status_code == 200 and saved.json()["settings"]["ai_reading_parallel"] == 4
+
+
 class InFlight:
     """A reading model that is slow to answer and counts the requests it answers at once."""
 
