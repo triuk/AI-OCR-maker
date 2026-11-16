@@ -112,7 +112,8 @@ Nothing tuned on a number.
 Boxes, first document (runs 1 / 2 / 3): F4LP + G1 equals F4 + G1 in every count (hard 23, control 0 / 0 / 1, p1-r12 0,
 p6-r9 4, bad line boxes 0, right words lost by placing 1 / 0 / 0); G1 reverts no line; boxes differ only in p1-r12
 and p6-r9, where the first letters now lie inside. F4L alone: p1-r12 1 / 1 / 1 (worse); F4P alone equals F4LP in
-counts (not on the page). Second document: p1-r2's two shadow lines are no longer reverted by G1 (F4LP's boxes stay
+counts, but on p1-r12 its first boxes reach 5 to 6 px into the screen's dark edge before the first letter (one level
+per line takes the edge for ink); elsewhere the two differ by 1 to 3 px. Second document: p1-r2's two shadow lines are no longer reverted by G1 (F4LP's boxes stay
 in line and region, about A's); p6-r10 and p6-r12 keep tight boxes.
 Witness, first document (hard; control's one error carries an own mark): silent errors caught beyond own marks
 4 / 4 / 6 (left 2 / 1 / 0) against 5 / 5 / 6 for marks or Local OCR; needless added 1 / 2 / 2 (0.09 per 100 words)
@@ -122,7 +123,8 @@ against 117 / 114 / 115 (6.9). Criterion (a third of Local OCR's catches, at mos
 mark, exactly the two known silent errors ("nezdařila", "list-" + "kem.").
 Cost of S: one text request per region beside terra's; sonnet medium text 56 k tokens per ten regions against 157 k
 for terra with boxes (first document), 22 k against 78 k (second).
-Verdict (user saw `checks2.html`, 2026-11-16): F4LP better than F4 on p1-r12, comparable elsewhere; kept. S kept as
+Verdict (user saw `checks2.html`, 2026-11-16): F4LP better than F4 on p1-r12, comparable elsewhere; F4P stretches
+its boxes into the dark edge; F4LP kept. S kept as
 the second witness.
 Next: the experimental switch: a project reads its layout regions by AI (terra high with boxes), word boxes from the
 ink (A + background → F4LP + G1), S's disagreements as review marks. First a new ADR on what Local OCR, problem
