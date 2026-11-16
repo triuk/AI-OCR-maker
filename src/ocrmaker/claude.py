@@ -72,6 +72,10 @@ class ClaudeProvider(LanguageProvider):
     def default_model(self) -> str:
         return DEFAULT_MODEL
 
+    def require(self) -> None:
+        if not (self._executable or find_executable("claude")):
+            raise LanguageError(MISSING, code=MISSING_CLI)
+
     def complete(self, request: Request, *, model: str | None, stopped: Callable[[], bool],
                  effort: str | None = None) -> Completion:
         executable = self._executable or find_executable("claude")

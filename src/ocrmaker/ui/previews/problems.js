@@ -36,7 +36,7 @@
       const reading = spot.text ? `„${spot.text}“` : "(bez textu)";
       const why = spot.signals.map(signal => SIGNALS[signal] || signal).join(", ") + (spot.note ? ` (${spot.note})` : "");
       box(spot.bbox, {class: `problem-spot ${kind.cls}`,
-                      "data-tip": `${kind.label}: ${reading}\nDůvěra: ${percent(spot.confidence)}\n${why}\n${spot.id}`}, layer);
+                      "data-tip": `${kind.label}: ${reading}\n${spot.confidence == null ? "" : `Důvěra: ${percent(spot.confidence)}\n`}${why}\n${spot.id}`}, layer);
     }
   }
 

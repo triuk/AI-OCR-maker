@@ -29,7 +29,7 @@ STEPS = (
     StepDefinition("import", "Import"),
     StepDefinition("prepare", "Příprava obrazu"),
     StepDefinition("regions", "Rozvržení"),
-    StepDefinition("ocr", "Lokální OCR"),
+    StepDefinition("ocr", "Čtení textu"),
     StepDefinition("layout", "Bloky"),
     StepDefinition("order", "Pořadí čtení"),
     StepDefinition("problems", "Detekce problémů"),

@@ -1,8 +1,10 @@
-"""Recognised words: the format Local OCR stores and every later step (layout, problems, export) reads.
+"""Recognised words: the format step "Čtení textu" (`ocr`) stores and every later step (layout, problems, export)
+reads, whether Local OCR or an AI reading gave the text (project switch `ai_reading`, ADR 0007).
 
-The Local OCR result (`steps/ocr/`) holds `ocr.json`:
+Under Local OCR the result (`steps/ocr/`) holds `ocr.json` ("method" is missing in results made before AI reading):
 
-    {"engine": {"name": "tesseract", "version": "5.5.3", "language": "ces", "model": "tessdata_best e2aad9b98303"},
+    {"method": "local_ocr",
+     "engine": {"name": "tesseract", "version": "5.5.3", "language": "ces", "model": "tessdata_best e2aad9b98303"},
      "pages": [{"index": 0, "file": "pages/page-0001.json", "words": 85, "mean_confidence": 93.4}]}
 
 and one page file per page, `pages/page-0001.json`:
@@ -36,6 +38,38 @@ Empty word boxes: ink inside a line that no recognised word covers becomes a wor
 0.0, no chars and an id `p<page>-e<n>` (ocrmaker.inkgaps), in its line at its place in display order. Every
 consumer must accept them; the exporter skips them until a later step gives them text. `ocr.json` counts
 them apart: a page's "words" and "mean_confidence" cover only Tesseract's readings, "empty_words" the rest.
+
+AI reading (ocrmaker.aireading): every layout region's text comes from the reading model, its word boxes from ink
+placement (ocrmaker.inkplacement); Local OCR still reads every region, and its page files are kept apart as
+`local/pages/page-0001.json` (the measure of each region's words, never the text). `ocr.json`:
+
+    {"method": "ai_reading", "reading": {"provider": "codex", "model": "gpt-6.1-terra", "effort": "high"},
+     "engine": {...},                          # Local OCR's, as above
+     "pages": [{"index": 0, "file": "pages/page-0001.json", "words": 84, "estimated": 1,
+                "reading_seconds": 61.2, "tokens": 9120,           # null when a request's usage is unknown
+                "local": {...}}]}              # Local OCR's page summary, as above
+
+A page file under AI reading adds how each region was read, in the regions' order:
+
+    {"index": 0, "method": "ai_reading",
+     "regions": [{"id": "p1-r1", "bbox": [...], "method": "ai_reading", "crop": "crops/p1-r1.png",
+                  "provider": "codex", "model": "gpt-6.1-terra", "effort": "high", "attempts": 1,
+                  "seconds": 61.2, "usage": {...},  # ocrmaker.language.normalized_usage, null when unknown
+                  "words": 84, "estimated": 1, "local_words": 83}],
+     "lines": [...]}
+
+A region off the raster has "attempts" 0, no crop and no words. Lines follow the regions' order, each region's
+lines the AI's order (top to bottom as printed), with "block" and "paragraph" -1 and no "baseline". A word differs
+from Local OCR's: "confidence" is null (never invented), there are no "chars", and it carries
+
+    "inferred": false,                         # true: the AI did not see the word clearly (an inferred word)
+    "x_height": 4.1,                           # its line's x-height (source page units) from the ink; Layout reads
+                                               # it for the text size; absent with an estimated box
+    "estimated": "u řádku není inkoust",       # only when ink placement found no ink for it: the reason; its box
+                                               # is its share of the line along the AI's boxes. No review item.
+
+There are no empty word boxes under AI reading. `ai_read_regions` names a page's AI-read regions, where the local
+problem signals and the read-through do not run.
 """
 from __future__ import annotations
 
@@ -43,6 +77,9 @@ from collections.abc import Iterator
 
 OCR_STEP = "ocr"
 OCR_FILE = "ocr.json"
+# How a page's text was read: by an AI per layout region, or by Local OCR.
+AI_READING = "ai_reading"
+LOCAL_OCR = "local_ocr"
 
 
 def page_file(index: int) -> str:
@@ -53,6 +90,11 @@ def read_page(result, index: int) -> dict | None:
     """The recognised lines and words of one page (0-based index), or None for a page the result lacks."""
     name = page_file(index)
     return result.read_json(name) if result.exists(name) else None
+
+
+def ai_read_regions(page: dict) -> set[str]:
+    """The ids of a page file's layout regions an AI read."""
+    return {region["id"] for region in page.get("regions") or () if region["method"] == AI_READING}
 
 
 def page_words(page: dict) -> Iterator[dict]:

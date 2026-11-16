@@ -59,7 +59,7 @@ def test_a_new_project_shows_all_eleven_steps_pending_in_workflow_order(workflow
 
     assert [(s["label"], s["state"]) for s in project["steps"]] == [
         ("Import", "pending"), ("Příprava obrazu", "pending"), ("Rozvržení", "pending"),
-        ("Lokální OCR", "pending"), ("Bloky", "pending"), ("Pořadí čtení", "pending"), ("Detekce problémů", "pending"),
+        ("Čtení textu", "pending"), ("Bloky", "pending"), ("Pořadí čtení", "pending"), ("Detekce problémů", "pending"),
         ("AI rekonstrukce", "pending"), ("Dohledání na webu", "pending"), ("Ruční kontrola", "pending"),
         ("Export", "pending")]
 

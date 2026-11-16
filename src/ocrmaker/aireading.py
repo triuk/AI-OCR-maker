@@ -1,0 +1,169 @@
+"""AI reading: an AI model reads one layout region's crop into lines and words, each word marked "inferred" when the
+AI did not see it clearly (ADR 0007). The prompt, schema and parsing are the ones measured in the benchmark
+(benchmark/JOURNAL.md, rounds 2026-11-14 to 2026-11-16); ADR 0001 (faithful transcription) binds the prompt.
+
+The reading model is fixed here (READING) because only it was measured; it does not follow the project's AI
+settings. A region's crop is cut from the working raster at full resolution and turned upright by the region's
+orientation (`region_crop`); nothing outside the region is painted over. The answer gives every word an AI box in
+crop pixels, which only points at the word's line: ink placement (`ocrmaker.inkplacement`) finds the real box.
+
+An answer is parsed by `parse_reading`: an answer that does not have the schema's shape raises Malformed. A word text
+holding spaces becomes several words sharing its box along x by their numbers of characters, an empty one gives no
+word, and a line without words is dropped. Swapped box corners are put right; nothing else is repaired.
+"""
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy
+import pymupdf
+
+from .inkgaps import load_grey
+from .language import LanguageSession
+from .pages import Matrix, apply_rect, invert, multiply, upright
+from .regions import region_degrees
+
+# The measured reading: provider, model and reasoning effort, and the request purpose.
+READING = {"provider": "codex", "model": "gpt-6.1-terra", "effort": "high"}
+PURPOSE = "ai_reading_boxes"
+
+TEXT_INSTRUCTIONS = """\
+You transcribe a piece of a scanned Czech printed periodical. The attached image is one layout region of a page \
+(a column of an article, a heading, a table, an advertisement), cut from the scan and turned upright.
+
+Transcribe all printed text in the image, faithfully:
+- Line by line as printed, top to bottom: one entry of "lines" per printed line, its words from left to right. \
+A table row is one line, read across its cells.
+- A word is a run of printed characters between spaces, with its punctuation attached as printed ("dívat,", \
+"(např.", "19.", "2000", "-"). A word's text never contains a space.
+- Keep the line breaks as printed. A word hyphenated at the end of a line stays in two parts: the first part with \
+its hyphen ends the line ("ten-"), the rest begins the next line ("tokrát"). Never join the parts.
+- Copy exactly what is printed: diacritics, capitals, punctuation, digits and symbols such as & or %. Keep the \
+publisher's own spelling and grammar errors, typos, old or unusual forms and missing diacritics. Never correct, \
+modernise, complete or improve anything.
+- Add nothing that is not printed, skip nothing and do not describe pictures. Text cut off by the image edge is \
+transcribed as far as it is visible.
+- Set "inferred" to true for every word you could not see clearly (blurred, faded, in a shadow, cut off, covered) \
+and whose letters you completed or guessed from the context, even only in part. Set it to false only for a word \
+you read from the image itself. When in doubt, mark the word inferred: a wrong word that is not marked is the \
+worst outcome.
+- A printed word you cannot make out at all still gets your best reading of its visible letters, marked inferred.
+- An image without any text gets an empty "lines" list."""
+
+INSTRUCTIONS = TEXT_INSTRUCTIONS + """
+- Give every word its "bbox": [x0, y0, x1, y1], the rectangle that tightly encloses the word's printed ink \
+together with its attached punctuation. Coordinates are pixels of the attached image at its full size: x from \
+the left edge to the right, y from the top edge down, (x0, y0) the top left corner and (x1, y1) the bottom right \
+one. The data below give the image's width and height in these pixels; every coordinate lies between 0 and them.
+- A word marked inferred gets the box of the place where it is printed. Boxes of neighbouring words do not \
+overlap, and the boxes of one line lie side by side at one height."""
+
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lines"], "properties": {
+    "lines": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["words"],
+                                         "properties": {"words": {"type": "array", "items": {
+                                             "type": "object", "additionalProperties": False,
+                                             "required": ["text", "inferred", "bbox"],
+                                             "properties": {"text": {"type": "string"},
+                                                            "inferred": {"type": "boolean"},
+                                                            "bbox": {"type": "array", "items": {"type": "number"},
+                                                                     "minItems": 4, "maxItems": 4}}}}}}}}}
+
+
+class Malformed(ValueError):
+    """An answer that does not have the schema's shape."""
+
+
+@dataclass
+class Crop:
+    """A region's crop: `pixels` (grey, text upright), `to_source` (crop pixels -> source page coordinates), and
+    where it lies in the page raster turned by `degrees`: `box` (pixels of the turned raster) and `to_page`
+    (turned raster pixels -> source page coordinates)."""
+    pixels: numpy.ndarray
+    to_source: Matrix
+    degrees: int
+    box: tuple[int, int, int, int]
+    to_page: Matrix
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.pixels.shape[1], self.pixels.shape[0]
+
+    def png(self) -> bytes:
+        rows, columns = self.pixels.shape
+        return pymupdf.Pixmap(pymupdf.csGRAY, columns, rows, self.pixels.tobytes(), 0).tobytes("png")
+
+
+def load_raster(path: Path) -> numpy.ndarray:
+    """The grey pixels of a working raster."""
+    return load_grey(path)
+
+
+def turned(grey: numpy.ndarray, degrees: int) -> numpy.ndarray:
+    """The page raster turned so that text of a region with this orientation is upright."""
+    return numpy.rot90(grey, k=-degrees // 90)
+
+
+def region_crop(grey: numpy.ndarray, raster: dict, region: dict) -> Crop:
+    """The crop of a layout region from its page's working raster (`grey`, `raster` the page's raster entry), at
+    full resolution and turned upright; an empty pixel array when the region lies off the raster."""
+    height, width = grey.shape
+    x0, y0, x1, y1 = apply_rect(raster["to_raster"], region["bbox"])
+    x0, y0 = max(0, math.floor(x0)), max(0, math.floor(y0))
+    x1, y1 = min(width, math.ceil(x1)), min(height, math.ceil(y1))
+    x1, y1 = max(x0, x1), max(y0, y1)
+    degrees = region_degrees(region)
+    turn, _, _ = upright([0, 0, width, height], degrees)
+    a, b, c, d = (round(value) for value in apply_rect(turn, [x0, y0, x1, y1]))
+    pixels = numpy.ascontiguousarray(turned(grey, degrees)[b:d, a:c])
+    # turned raster pixel -> working raster pixel -> source page coordinates
+    to_page = multiply(invert(turn), raster["to_source"])
+    return Crop(pixels=pixels, to_source=multiply([1, 0, 0, 1, a, b], to_page), degrees=degrees,
+                box=(a, b, c, d), to_page=to_page)
+
+
+def parse_reading(data) -> list[list[dict]]:
+    """An answer (parsed JSON) as lines of words {"text", "inferred", "crop_box" (crop pixels, as answered)}."""
+    try:
+        lines = []
+        for line in data["lines"]:
+            words = []
+            for word in line["words"]:
+                box = word["bbox"]
+                if not isinstance(word["text"], str) or not isinstance(word["inferred"], bool):
+                    raise Malformed("a word without text or inferred mark")
+                if not isinstance(box, list) or len(box) != 4 \
+                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+                                   and abs(v) != math.inf for v in box):
+                    raise Malformed(f"a word without a box of four numbers: {box!r}")
+                x0, x1 = sorted((float(box[0]), float(box[2])))
+                y0, y1 = sorted((float(box[1]), float(box[3])))
+                parts = word["text"].split()
+                letters, done = sum(len(part) for part in parts), 0
+                for part in parts:
+                    left = x0 + (x1 - x0) * done / letters
+                    done += len(part)
+                    words.append({"text": part, "inferred": word["inferred"],
+                                  "crop_box": [left, y0, x0 + (x1 - x0) * done / letters, y1]})
+            if words:
+                lines.append(words)
+        return lines
+    except Malformed:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Malformed(f"not the answer form: {exc!r}") from exc
+
+
+def read_region(language: LanguageSession, image: Path, size: tuple[int, int]) -> dict:
+    """One region read by the reading model from its crop image (a PNG file of `size` pixels):
+    {"lines" (parse_reading), "provider", "model", "effort", "usage", "seconds", "attempts"}.
+
+    Raises LanguageError as the session does (an answer that is not JSON: INVALID_OUTPUT) and Malformed."""
+    started = time.monotonic()
+    answer = language.ask(INSTRUCTIONS, {"image_width": size[0], "image_height": size[1]}, schema=SCHEMA,
+                          images=[image], purpose=PURPOSE, **READING)
+    return {"lines": parse_reading(answer.data), "provider": answer.provider, "model": answer.model,
+            "effort": READING["effort"], "usage": answer.usage, "seconds": round(time.monotonic() - started, 3),
+            "attempts": 1}

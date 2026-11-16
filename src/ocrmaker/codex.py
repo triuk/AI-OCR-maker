@@ -97,6 +97,10 @@ class CodexProvider(LanguageProvider):
             final = last.read_text(encoding="utf-8") if last.is_file() else None
         return self._answer(code, stdout, stderr, final)
 
+    def require(self) -> None:
+        if not (self._executable or find_executable("codex")):
+            raise LanguageError(MISSING, code=MISSING_CLI)
+
     def _require_subscription(self, executable: str) -> None:
         with self._lock:
             if self._login_checked and time.monotonic() - self._login_checked < LOGIN_CHECK_SECONDS:

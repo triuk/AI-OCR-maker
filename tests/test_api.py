@@ -64,7 +64,7 @@ def test_the_listing_describes_the_ten_workflow_steps_and_the_languages(client):
     listing = client.get("/api/projects").json()
 
     assert [step["label"] for step in listing["steps"]] == [
-        "Import", "Příprava obrazu", "Rozvržení", "Lokální OCR", "Bloky", "Pořadí čtení", "Detekce problémů",
+        "Import", "Příprava obrazu", "Rozvržení", "Čtení textu", "Bloky", "Pořadí čtení", "Detekce problémů",
         "AI rekonstrukce", "Dohledání na webu", "Ruční kontrola", "Export"]
     assert {"id": "ces", "label": "čeština"} in listing["choices"]["language"]
 

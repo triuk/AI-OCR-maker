@@ -1,5 +1,13 @@
-"""Local OCR: Tesseract 5 reads every layout region of the prepared working rasters into lines, words and chars
-(ADR 0005, ADR 0006).
+"""Step "Čtení textu": the text of every layout region of the prepared working rasters, read by an AI (project switch
+`ai_reading`, ADR 0007) or by Local OCR (ADR 0006).
+
+Local OCR reads each page first. Under AI reading it is only the measure of each region's words: its page files are kept
+under `local/`, and every region's crop is then read by the reading model (`read_page_regions`, one region at a time
+through `aireading.read_region`) and its words placed on the ink (`inkplacement.place`). A region is never filled
+with Local OCR's text. A missing reading CLI fails the step before any request; an answer that is not valid fails it
+naming the region. The result format, for both methods, is described in `ocrmaker.words`.
+
+Local OCR: Tesseract 5 reads every layout region into lines, words and chars.
 
 A region is read like a page of its own (`recognise_page`). Tesseract's automatic page segmentation can drop an
 isolated short line, typically a centred page number in the footer. So uncovered line-like ink in the page's top
@@ -28,12 +36,13 @@ from pathlib import Path
 import numpy
 import pymupdf
 
-from .. import inkgaps, tessdata, tesseract
+from .. import aireading, inkgaps, inkplacement, tessdata, tesseract
 from ..errors import StepError
+from ..language import INVALID_OUTPUT, LanguageError
 from ..pages import PREPARED_STEP, apply_rect, invert, multiply, read_pages, union, upright
 from ..regions import divided_pages, region_degrees
 from ..step import ReportSection, Step, StepContext, StepResult
-from ..words import OCR_FILE, page_file, page_words, read_page
+from ..words import AI_READING, LOCAL_OCR, OCR_FILE, page_file, page_words, read_page
 from ..wording import on_pages
 
 
@@ -44,6 +53,8 @@ RECOVERED_CONFIDENCE = 50.0
 RECOVERED_HEIGHT = 0.6
 # The paper level of a region: this percentile of its grey values (most of a region is paper).
 PAPER_PERCENTILE = 90
+# Under AI reading, Local OCR's page files are kept here (the measure of each region's words, benchmark material).
+LOCAL_DIR = "local/"
 # A word of the whole page's reading is one the regions read too when their words cover this share of its box.
 COVERED = 0.5
 # A run of page words joins a region's line when the line spans this share of the run's height.
@@ -207,10 +218,86 @@ def _numbered(index: int, lines: list[dict]) -> list[dict]:
     return numbered
 
 
+def _local_summary(recognised: dict, name: str) -> dict:
+    """Word count and mean confidence of Tesseract's readings on a page; empty word boxes are counted apart."""
+    confidences = [word["confidence"] for word in page_words(recognised) if word["text"]]
+    return {"index": recognised["index"], "file": name, "words": len(confidences),
+            "empty_words": sum(1 for word in page_words(recognised) if not word["text"]),
+            "mean_confidence": round(sum(confidences) / len(confidences), 2) if confidences else None}
+
+
+def _tokens(usage: dict | None) -> int | None:
+    """The tokens a request used (input and output; reasoning is part of output), None when unknown."""
+    return usage["total"] if usage else None
+
+
+def read_page_regions(ctx: StepContext, page: dict, grey: numpy.ndarray, layout_regions: list[dict],
+                      local: dict) -> dict:
+    """The page file of a page whose layout regions an AI read (see the module docstring): each region's crop
+    read by the reading model (`aireading.read_region`), its words placed on the ink (`inkplacement.place`).
+    `local` is Local OCR's page file, the measure of each region's words."""
+    raster = page["raster"]
+    number = page["index"] + 1
+    dpi = sum(raster["dpi"]) / 2
+    inks: dict[int, inkplacement.PageInk] = {}
+    lines, records = [], []
+    for region in layout_regions:
+        ctx.checkpoint()
+        crop = aireading.region_crop(grey, raster, region)
+        name = f"crops/{region['id']}.png"
+        local_words = sum(1 for line in local["lines"] if line.get("region") == region["id"]
+                          for word in line["words"] if word["text"])
+        record = {"id": region["id"], "bbox": region["bbox"], "method": AI_READING, "crop": name,
+                  "local_words": local_words}
+        if crop.pixels.size == 0:  # off the raster: nothing to read
+            records.append({**record, "crop": None, "words": 0, "estimated": 0, "seconds": 0.0, "usage": None,
+                            "attempts": 0, "provider": None, "model": None, "effort": None})
+            continue
+        ctx.output.write_bytes(name, crop.png())
+        try:
+            reading = aireading.read_region(ctx.language, ctx.output.path(name), crop.size)
+        except aireading.Malformed as exc:
+            raise StepError(f"AI vrátila čtení oblasti {region['id']} v chybném tvaru ({exc}).") from exc
+        except LanguageError as exc:
+            if exc.code == INVALID_OUTPUT:
+                raise StepError(f"AI vrátila čtení oblasti {region['id']}, které není platný JSON.") from exc
+            raise
+        if crop.degrees not in inks:
+            inks[crop.degrees] = inkplacement.PageInk(aireading.turned(grey, crop.degrees), dpi)
+        a, b = crop.box[0], crop.box[1]
+        read = [[{"text": word["text"], "inferred": word["inferred"],
+                  "hint": [word["crop_box"][0] + a, word["crop_box"][1] + b, word["crop_box"][2] + a,
+                           word["crop_box"][3] + b]} for word in line] for line in reading["lines"]]
+        placed = inkplacement.place(inks[crop.degrees], list(crop.box), read)
+        scale = math.sqrt(abs(crop.to_page[0] * crop.to_page[3] - crop.to_page[1] * crop.to_page[2]))
+        estimated = 0
+        for line, boxes in zip(read, placed):
+            words = []
+            for word, box in zip(line, boxes):
+                words.append({"text": word["text"],
+                              "bbox": [round(value, 2) for value in apply_rect(crop.to_page, box["box"])],
+                              "confidence": None, "inferred": word["inferred"]})
+                if box["estimated"]:
+                    words[-1]["estimated"] = box["estimated"]
+                    estimated += 1
+                else:
+                    words[-1]["x_height"] = round(box["x_height"] * scale, 2)
+            lines.append({"bbox": union(word["bbox"] for word in words), "block": -1, "paragraph": -1,
+                          "region": region["id"], "words": words})
+        records.append({**record, "words": sum(len(line) for line in read), "estimated": estimated,
+                        **{key: reading[key] for key in ("provider", "model", "effort", "usage", "seconds",
+                                                         "attempts")}})
+    return {"index": page["index"], "method": AI_READING, "regions": records,
+            "lines": _numbered(page["index"], lines)}
+
+
 class OcrStep(Step):
     id = "ocr"
 
     def run(self, ctx: StepContext) -> None:
+        ai = bool(ctx.settings.get("ai_reading"))
+        if ai:
+            ctx.language.require(aireading.READING["provider"])
         pages = read_pages(ctx.result(PREPARED_STEP))
         language = ctx.settings["language"]
         try:
@@ -227,39 +314,63 @@ class OcrStep(Step):
                 started = time.monotonic()
                 raster = page["raster"]
                 raster_path = ctx.result(raster["step"]).path(raster["file"])
-                recognised = recognise_regions(recognizer, page, raster_path, divided.get(page["index"], []),
-                                               Path(workdir))
+                layout_regions = divided.get(page["index"], [])
+                recognised = recognise_regions(recognizer, page, raster_path, layout_regions, Path(workdir))
+                local = _local_summary(recognised, LOCAL_DIR + page_file(page["index"]))
+                if ai:
+                    ctx.output.write_json(LOCAL_DIR + page_file(page["index"]), recognised)
+                    recognised = read_page_regions(ctx, page, aireading.load_raster(raster_path), layout_regions,
+                                                   recognised)
+                    regions = [region for region in recognised["regions"] if region["attempts"]]
+                    summary = {"index": page["index"], "file": page_file(page["index"]),
+                               "words": sum(region["words"] for region in regions),
+                               "estimated": sum(region["estimated"] for region in regions),
+                               "reading_seconds": round(sum(region["seconds"] for region in regions), 3),
+                               "tokens": _sum_known(_tokens(region["usage"]) for region in regions),
+                               "local": local}
+                else:
+                    summary = {**local, "file": page_file(page["index"])}
                 ctx.output.write_json(page_file(page["index"]), recognised)
-                # Word count and mean confidence describe Tesseract's readings; empty word boxes are counted apart.
-                confidences = [word["confidence"] for word in page_words(recognised) if word["text"]]
-                summary = {"index": page["index"], "file": page_file(page["index"]), "words": len(confidences),
-                           "empty_words": sum(1 for word in page_words(recognised) if not word["text"]),
-                           "mean_confidence": round(sum(confidences) / len(confidences), 2) if confidences else None}
                 summaries.append(summary)
-                if not confidences:
+                if not summary["words"]:
                     empty.append(number)
                 ctx.record("ocr_page", **summary, lines=len(recognised["lines"]),
                            seconds=round(time.monotonic() - started, 3))
         ctx.progress(len(pages), len(pages), f"Stránka {len(pages)} z {len(pages)}")
-        ctx.output.write_json(OCR_FILE, {
-            "engine": {"name": "tesseract", "version": tesseract.version(), "language": language,
-                       "model": f"tessdata_best {tessdata.COMMIT[:12]}"},
-            "pages": summaries})
+        engine = {"name": "tesseract", "version": tesseract.version(), "language": language,
+                  "model": f"tessdata_best {tessdata.COMMIT[:12]}"}
+        if ai:
+            ctx.output.write_json(OCR_FILE, {"method": AI_READING, "reading": dict(aireading.READING),
+                                             "engine": engine, "pages": summaries})
+            if empty:
+                ctx.warn(f"AI nepřečetla žádné slovo {on_pages(empty)}.")
+            return
+        ctx.output.write_json(OCR_FILE, {"method": LOCAL_OCR, "engine": engine, "pages": summaries})
         if empty:
             ctx.warn(f"Lokální OCR nerozpoznalo žádné slovo {on_pages(empty)}.")
 
     def overlay(self, result: StepResult, page: int) -> dict | None:
-        """Word boxes with text and confidence, in source page coordinates."""
+        """Word boxes with text and confidence (None for an AI-read word), whether the AI inferred the word and the
+        reason its box is estimated, in source page coordinates; under AI reading also how each region was read."""
         recognised = read_page(result, page)
         if recognised is None:
             return None
-        return {"words": [{key: word[key] for key in ("id", "text", "bbox", "confidence")}
-                          for word in page_words(recognised)],
-                "lines": [line["bbox"] for line in recognised["lines"]]}
+        overlay = {"method": recognised.get("method", LOCAL_OCR),
+                   "words": [{key: word.get(key) for key in ("id", "text", "bbox", "confidence", "inferred",
+                                                             "estimated")}
+                             for word in page_words(recognised)],
+                   "lines": [line["bbox"] for line in recognised["lines"]]}
+        if "regions" in recognised:
+            overlay["regions"] = [_region_report(region) for region in recognised["regions"]]
+        return overlay
 
     def report(self, result: StepResult) -> ReportSection:
-        """Word count and mean word confidence per page and for the document (weighted by words)."""
+        """Under AI reading: how each region was read, with its words, estimated boxes, time and tokens, per page
+        and for the document. Under Local OCR: word count and mean word confidence per page and for the document
+        (weighted by words)."""
         recognised = result.read_json(OCR_FILE)
+        if recognised.get("method") == AI_READING:
+            return _ai_report(result, recognised)
         pages = [{"index": page["index"], "words": page["words"], "empty_words": page.get("empty_words", 0),
                   "mean_confidence": page["mean_confidence"]} for page in recognised["pages"]]
         words = sum(page["words"] for page in pages)
@@ -286,5 +397,53 @@ class OcrStep(Step):
 
 # Up to this many pages the summary lists each page; above it only the weakest half of this number.
 REPORTED_PAGES = 20
+
+METHODS = {AI_READING: "AI reading", LOCAL_OCR: "Local OCR"}
+
+
+def _region_report(region: dict) -> dict:
+    """How one region was read, as the preview and the report show it."""
+    fields = ("id", "bbox", "method", "provider", "model", "effort", "attempts", "words", "estimated",
+              "local_words", "seconds")
+    return {**{key: region.get(key) for key in fields}, "tokens": _tokens(region.get("usage"))}
+
+
+def _sum_known(values) -> int | float | None:
+    """The sum, None when any value is unknown."""
+    values = list(values)
+    return None if any(value is None for value in values) else sum(values)
+
+
+def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
+    pages = []
+    for page in recognised["pages"]:
+        regions = [_region_report(region) for region in result.read_json(page["file"])["regions"]]
+        pages.append({"index": page["index"], "words": page["words"], "estimated": page["estimated"],
+                      "seconds": page["reading_seconds"], "tokens": page["tokens"], "regions": regions})
+    reading, engine = recognised["reading"], recognised["engine"]
+    words, estimated = sum(page["words"] for page in pages), sum(page["estimated"] for page in pages)
+    seconds = round(sum(page["seconds"] for page in pages), 3)
+    tokens = _sum_known(page["tokens"] for page in pages)
+    model = f"{reading['provider']} {reading['model']}, {reading['effort']}"
+    summary = [f"{words} words on {len(pages)} pages, every layout region read by AI ({model}) in {seconds} s, "
+               f"{'unknown' if tokens is None else tokens} tokens; {estimated} words with an estimated box (no ink "
+               f"found along their line). Local OCR ({engine['name']} {engine['version']}, {engine['language']}) "
+               f"read every region too, as the measure of its words.", ""]
+    shown = pages
+    if len(pages) > REPORTED_PAGES:  # the pages with the most estimated boxes
+        shown = sorted(pages, key=lambda page: (-page["estimated"], page["index"]))[:REPORTED_PAGES // 2]
+        summary += [f"The {len(shown)} pages with the most estimated boxes:", ""]
+    summary += ["| Page | Region | Read by | Words | Estimated boxes | Seconds | Tokens |",
+                "|---|---|---|---|---|---|---|"]
+    for page in shown:
+        for region in page["regions"]:
+            by = (f"{METHODS[region['method']]} ({region['provider']} {region['model']}, {region['effort']})"
+                  if region["provider"] else METHODS[region["method"]])
+            summary.append(f"| {page['index'] + 1} | {region['id']} | {by} | {region['words']} | "
+                           f"{region['estimated']} | {region['seconds']} | "
+                           f"{'' if region['tokens'] is None else region['tokens']} |")
+    return ReportSection("AI reading", {"method": AI_READING, "reading": reading, "engine": engine, "words": words,
+                                        "estimated": estimated, "seconds": seconds, "tokens": tokens,
+                                        "pages": pages}, summary)
 
 STEP = OcrStep()

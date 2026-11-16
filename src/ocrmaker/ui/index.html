@@ -95,6 +95,11 @@
         <p class="hint">Při nižší jistotě zůstane místo nevyřešené: nečitelné slovo dostane značku <span data-marker></span>, pochybné čtení zůstane, jak ho přečetlo OCR. Návrh AI zůstane jako nápověda pro ruční kontrolu.</p>
       </fieldset>
       <fieldset class="ai-settings">
+        <legend>Čtení textu</legend>
+        <label class="check"><input id="settingsAiReading" type="checkbox"> Číst text oblastí pomocí AI</label>
+        <p class="hint">Každou oblast rozvržení přečte AI (Codex gpt-6.1-terra) a rámečky slov se najdou v tisku. Lokální OCR oblasti čte dál, ale jen jako míru úplnosti. Vypnuté: text je z lokálního OCR jako dřív.</p>
+      </fieldset>
+      <fieldset class="ai-settings">
         <legend>Rozvržení</legend>
         <label class="check"><input id="settingsAutoApprove" type="checkbox"> Schvalovat rozvržení automaticky (bez zastavení)</label>
         <p class="hint">Běh se u Rozvržení nezastaví a pokračuje s rozvržením od AI (dávková práce, srovnávací měření). Vypnuté: po Rozvržení se běh zastaví, rozvržení lze upravit a pak ho schválit.</p>

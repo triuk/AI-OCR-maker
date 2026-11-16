@@ -21,12 +21,21 @@ TOKEN = "test-token"
 # The suite approves the AI's layout at once unless a test asks for layout rounds, module-scoped fixtures included.
 REAL_AUTO_APPROVE = settings.DEFAULTS["layout_auto_approve"]
 settings.DEFAULTS["layout_auto_approve"] = True
+# The suite tests the Local OCR text path unless a test turns AI reading on (tests/test_ai_reading.py).
+REAL_AI_READING = settings.DEFAULTS["ai_reading"]
+settings.DEFAULTS["ai_reading"] = False
 
 
 @pytest.fixture
 def real_auto_approve() -> bool:
     """The application's own default of `layout_auto_approve`, which the rest of the suite overrides."""
     return REAL_AUTO_APPROVE
+
+
+@pytest.fixture
+def real_ai_reading() -> bool:
+    """The application's own default of `ai_reading`, which the rest of the suite overrides."""
+    return REAL_AI_READING
 
 
 @pytest.fixture

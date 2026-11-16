@@ -77,39 +77,49 @@ def _sketch(page: pymupdf.Page, item: Sketch, font: pymupdf.Font) -> None:
 
 def printed_pdf(path: Path, pages: list[list[Print | Rule | Sketch]], *, size=(420, 595), dpi: int = 300) -> Path:
     """A scan PDF: every page one grey raster image of the printed items, no text layer."""
-    font = pymupdf.Font(fontbuffer=czech_font_buffer())
     output = pymupdf.open()
     for items in pages:
-        printed = pymupdf.open()
-        page = printed.new_page(width=size[0], height=size[1])
-        for item in items:
-            if isinstance(item, Rule):
-                page.draw_line(item.rect[:2], item.rect[2:], color=(0, 0, 0), width=item.width)
-                continue
-            if isinstance(item, Sketch):
-                _sketch(page, item, font)
-                continue
-            writer = pymupdf.TextWriter(page.rect)
-            rect = pymupdf.Rect(item.rect)
-            if item.frame:
-                page.draw_rect(rect + (-5, -5, 5, 5), color=(0, 0, 0), width=1.2)
-            if item.shade:
-                _halftone(page, rect + (-5, -5, 5, 5))
-            if item.inverse:
-                page.draw_rect(rect + (-6, -6, 6, 6), color=None, fill=(0, 0, 0))
-            centre = (rect.tl + rect.br) / 2
-            upright = rect if item.turn % 180 == 0 else pymupdf.Rect(
-                centre.x - rect.height / 2, centre.y - rect.width / 2, centre.x + rect.height / 2,
-                centre.y + rect.width / 2)
-            overflow = writer.fill_textbox(upright, item.text, font=font, fontsize=item.size)
-            assert not overflow, f"{item.key} does not fit its box"
-            writer.write_text(page, morph=(centre, pymupdf.Matrix(item.turn)) if item.turn else None,
-                              color=(1, 1, 1) if item.inverse else None)
-        image = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+        with pymupdf.open() as printed:
+            image = _printed(printed, items, size).get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
         scanned = output.new_page(width=size[0], height=size[1])
         scanned.insert_image(scanned.rect, stream=image.tobytes("png"), keep_proportion=False)
     output.save(path)
     return path
+
+
+def printed_layout_words(items: list[Print | Rule | Sketch], *, size=(420, 595)) -> list[tuple[str, tuple]]:
+    """Every printed word of one page of printed_pdf with its box in source page coordinates: the ground truth."""
+    with pymupdf.open() as printed:
+        return [(word[4], tuple(word[:4])) for word in _printed(printed, items, size).get_text("words")]
+
+
+def _printed(document: pymupdf.Document, items: list[Print | Rule | Sketch], size) -> pymupdf.Page:
+    font = pymupdf.Font(fontbuffer=czech_font_buffer())
+    page = document.new_page(width=size[0], height=size[1])
+    for item in items:
+        if isinstance(item, Rule):
+            page.draw_line(item.rect[:2], item.rect[2:], color=(0, 0, 0), width=item.width)
+            continue
+        if isinstance(item, Sketch):
+            _sketch(page, item, font)
+            continue
+        writer = pymupdf.TextWriter(page.rect)
+        rect = pymupdf.Rect(item.rect)
+        if item.frame:
+            page.draw_rect(rect + (-5, -5, 5, 5), color=(0, 0, 0), width=1.2)
+        if item.shade:
+            _halftone(page, rect + (-5, -5, 5, 5))
+        if item.inverse:
+            page.draw_rect(rect + (-6, -6, 6, 6), color=None, fill=(0, 0, 0))
+        centre = (rect.tl + rect.br) / 2
+        upright = rect if item.turn % 180 == 0 else pymupdf.Rect(
+            centre.x - rect.height / 2, centre.y - rect.width / 2, centre.x + rect.height / 2,
+            centre.y + rect.width / 2)
+        overflow = writer.fill_textbox(upright, item.text, font=font, fontsize=item.size)
+        assert not overflow, f"{item.key} does not fit its box"
+        writer.write_text(page, morph=(centre, pymupdf.Matrix(item.turn)) if item.turn else None,
+                          color=(1, 1, 1) if item.inverse else None)
+    return page
 
 
 def _halftone(page: pymupdf.Page, rect: pymupdf.Rect, pitch: float = 0.95, radius: float = 0.31) -> None:

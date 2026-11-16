@@ -28,6 +28,8 @@
                        {label: "poznámka", cls: "review-note"}];
   const MATCHES = {reading: "podobné částečné čtení", context: "stejný kontext"};
   const percent = value => (value == null ? "–" : `${Math.round(value)} %`);
+  // A word's confidence for a tooltip; an AI-read word has none (null) and shows nothing.
+  const trust = value => (value == null ? "" : ` · důvěra ${percent(value)}`);
   const quoted = text => (text ? `„${text}“` : "(prázdný rámeček)");
   let mode = "layout";  // kept while the app is open
 
@@ -120,7 +122,8 @@
         }
       } else {
         for (const word of overlay.words || []) {
-          if (word.text) box(word.bbox, {class: `ocr-word ${BANDS.find(([lowest]) => word.confidence >= lowest)[1]}`}, layer);
+          // An AI-read word has no confidence (null): it gets no band.
+          if (word.text && word.confidence != null) box(word.bbox, {class: `ocr-word ${BANDS.find(([lowest]) => word.confidence >= lowest)[1]}`}, layer);
         }
       }
     }
@@ -130,7 +133,7 @@
         const cls = ["review-word", word.origin === "marker" ? "review-marker" : "", word.origin === "doubtful" ? "review-doubtful" : "", word.origin === "manual" ? "review-manual" : "",
                      state.selected && state.selected.page === page.index && state.selected.target === word.target ? "review-selected" : ""];
         box(word.bbox, {class: cls.join(" "), "data-select": word.target,
-                        "data-tip": `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin} · důvěra ${percent(word.confidence)}\nKlepnutím opravíte`}, layer);
+                        "data-tip": `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`}, layer);
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
@@ -295,7 +298,7 @@
       const text = view.articles.map(article => `<article class="review-article">${article.blocks.map(block =>
         `<p class="review-block review-${esc(block.kind)}">${block.lines.map(line => line.map(word =>
           `<span class="rw rw-${esc(word.origin)} ${selected && word.target === selected.target ? "selected" : ""}" data-target="${esc(word.target)}"
-             title="${esc(ORIGINS[word.origin] || word.origin)} · důvěra ${percent(word.confidence)}">${esc(word.text || "□")}</span>`).join(" ")).join(" ")}</p>`).join("")}</article>`).join("");
+             title="${esc(ORIGINS[word.origin] || word.origin)}${trust(word.confidence)}">${esc(word.text || "□")}</span>`).join(" ")).join(" ")}</p>`).join("")}</article>`).join("");
       panel.innerHTML = `${editor}<div class="review-text">${text || `<p class="placeholder">Stránka nemá žádný text.</p>`}</div>`;
       panel.querySelectorAll("[data-target]").forEach(span => span.onclick = () => openWord(view.index, span.dataset.target));
       if (!selected) return;

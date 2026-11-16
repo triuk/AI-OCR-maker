@@ -34,7 +34,9 @@ Each module's docstring is the authority for its format and rules; this list say
 - Layout regions (ADR 0006, step `regions`, label Rozvržení): `regions.py`; a run stops after it while the
   project's `"layout"` is "waiting" (setting `layout_auto_approve` skips the stop). The person's edits:
   `layout_review.py`, editor `ui/previews/regions.js`.
-- Recognised words: `words.py`, read per region by `steps/ocr_step.py` (empty word boxes `inkgaps.py`). Blocks
+- Recognised words: `words.py`, read per region by `steps/ocr_step.py` (label Čtení textu; empty word boxes
+  `inkgaps.py`). AI reading (ADR 0007, setting `ai_reading`): `aireading.py` (fixed model, prompt, crops), word
+  boxes from the ink `inkplacement.py`. Blocks
   inside regions: `layout.py`. Articles and cross-page links: `reading_order.py`.
 - Problem spots: `steps/problems_step.py`, `problems.py`, AI read-through `readthrough.py`, dictionaries
   `hunspell.py`. AI reconstruction: `reconstruction.py`; Web lookup: `lookup.py`; both applied by
@@ -48,6 +50,7 @@ Each module's docstring is the authority for its format and rules; this list say
 
 - Seam 1 tests script the AI with `tests/fakes.py::ScriptedProvider`; the `language_provider` fixture answers
   every purpose with a default (`fakes.default_provider`: one layout region per page). `tests/conftest.py`
-  turns `layout_auto_approve` on for the suite; layout-round tests turn it off.
+  turns `layout_auto_approve` on and `ai_reading` off for the suite; layout-round and AI reading tests turn them back.
 - Helpers: `fakes.run_and_export`, `fakes.answer_spots`, `fakes.BrokenExport`, printed pages `tests/layout_pdfs.py`
-  and `tests/pdfs.py`, printed ground truth `test_reconstruction.py::PrintedOcr`.
+  and `tests/pdfs.py`, printed ground truth `test_reconstruction.py::PrintedOcr`, the scripted AI reading of printed
+  words `test_ai_reading.py::PrintedReading`.

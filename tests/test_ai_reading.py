@@ -1,0 +1,300 @@
+"""Seam 1 with real Tesseract and printed pages: AI reading of every layout region to the OCR PDF (#37, ADR 0007).
+
+The reading model is scripted (purpose "ai_reading_boxes") by PrintedReading, which answers with the printed ground
+truth of the region it is shown, with word boxes as imprecise as an AI's; ink placement has to find the real ones.
+"""
+from __future__ import annotations
+
+import numpy
+import pymupdf
+import pytest
+
+from fakes import SCRIPTED_USAGE, default_provider, run_and_export
+from layout_pdfs import CROSSING, CROSSING_READING, printed_layout_words, printed_pdf
+from ocrmaker import aireading, regions, settings
+from ocrmaker.codex import MISSING as CODEX_MISSING
+from ocrmaker.codex import CodexProvider
+from ocrmaker.pages import PREPARED_STEP, apply_rect, invert, read_pages
+from ocrmaker.steps import implementations
+from ocrmaker.store import ProjectStore
+from ocrmaker.workflow import Workflow
+from pdfs import BINDING_TEXT, printed_text_pdf, printed_words
+from ocrmaker.words import page_file
+from test_api import upload
+from test_reading_order import extracted_words, similarity, words_of
+from test_region_ocr import SIDE
+from test_regions import READING, grid, part
+
+PURPOSE = "ai_reading_boxes"
+
+
+class PrintedReading:
+    """The scripted reading model: the printed words of the region it is shown, line by line, as an AI answers.
+
+    Each word box is shifted right by `shift` of its width and made `grow` taller, as the AI's own boxes are too
+    imprecise to use. inferred: printed words (texts) the AI marks as not seen clearly. extra: lines of (text, box in
+    source page coordinates) read where nothing is printed. The region is told from the crop's pixels.
+    """
+
+    def __init__(self, workflow: Workflow, printed, *, inferred=(), extra=(), shift: float = 0.25, grow: float = 0.3):
+        self.workflow, self.printed = workflow, printed
+        self.inferred, self.extra = set(inferred), list(extra)
+        self.shift, self.grow = shift, grow
+        self.project_id = None
+
+    def _region(self, image: bytes):
+        """(region, crop to source matrix) of the crop shown."""
+        shown = pymupdf.Pixmap(image)
+        shown = numpy.frombuffer(shown.samples, dtype=numpy.uint8).reshape(shown.height, shown.width)
+        pages = read_pages(self.workflow.result(self.project_id, PREPARED_STEP))
+        divided = self.workflow.result(self.project_id, "regions").read_json("regions.json")["pages"]
+        for page, regions in zip(pages, divided):
+            raster = page["raster"]
+            grey = aireading.load_raster(self.workflow.result(self.project_id, raster["step"]).path(raster["file"]))
+            for region in regions["regions"]:
+                crop = aireading.region_crop(grey, raster, region)
+                if crop.pixels.shape == shown.shape and numpy.array_equal(crop.pixels, shown):
+                    return region, crop.to_source
+        raise AssertionError("The crop shown is no region's crop.")
+
+    def __call__(self, request):
+        region, to_source = self._region(request.images[0])
+        to_crop = invert(to_source)
+        x0, y0, x1, y1 = region["bbox"]
+        rows: dict[int, list] = {}  # the region's printed words by their line's bottom in the upright crop
+        for text, box in self.printed:
+            if x0 <= (box[0] + box[2]) / 2 <= x1 and y0 <= (box[1] + box[3]) / 2 <= y1:
+                upright = apply_rect(to_crop, box)
+                rows.setdefault(round(upright[3] / 4), []).append((text, box, upright))
+        lines = [[(text, box) for text, box, _ in sorted(words, key=lambda word: word[2][0])]
+                 for _, words in sorted(rows.items())]
+        answer = []
+        for words in lines + self.extra:
+            answered = []
+            for text, box in words:
+                a, b, c, d = apply_rect(to_crop, box)
+                width, height = c - a, d - b
+                answered.append({"text": text, "inferred": text in self.inferred,
+                                 "bbox": [round(a + self.shift * width, 1), round(b - self.grow * height / 2, 1),
+                                          round(c + self.shift * width, 1), round(d + self.grow * height / 2, 1)]})
+            answer.append({"words": answered})
+        return {"lines": answer}
+
+
+def ai_project(tmp_path, pdf, *, provider=None, printed=None, **reading_options):
+    """A project with AI reading on, its reading scripted by PrintedReading over `printed` (by default
+    printed_words(BINDING_TEXT))."""
+    provider = provider or default_provider()
+    workflow = Workflow(ProjectStore(tmp_path / "library"), language=provider)
+    project = workflow.create(pdf)
+    workflow.update_settings(project["id"], {"ai_reading": True})
+    reading = PrintedReading(workflow, printed or printed_words(BINDING_TEXT), **reading_options)
+    reading.project_id = project["id"]
+    provider.on(PURPOSE, reading)
+    return workflow, project["id"], provider
+
+
+@pytest.fixture(scope="module")
+def binding_pdf(tmp_path_factory):
+    return printed_text_pdf(tmp_path_factory.mktemp("ai-reading") / "zpravodaj-2000-05.pdf", BINDING_TEXT)
+
+
+def exported_words(workflow, project_id) -> list[tuple[str, tuple]]:
+    [output] = [item for item in workflow.outputs(project_id) if item["name"].endswith(".pdf")]
+    with pymupdf.open(workflow.output(project_id, output["name"])) as document:
+        return [(word[4], tuple(word[:4])) for word in document[0].get_text("words", sort=False)]
+
+
+def on_ink(box, printed) -> bool:
+    """Whether an exported word box lies on its printed word (whose box reaches from the font's ascender to its
+    descender): its centre inside the printed box and nearly all of it on the printed box."""
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    shared = (max(0.0, min(box[2], printed[2]) - max(box[0], printed[0]))
+              * max(0.0, min(box[3], printed[3]) - max(box[1], printed[1])))
+    return (printed[0] <= x <= printed[2] and printed[1] <= y <= printed[3]
+            and shared >= 0.85 * (box[2] - box[0]) * (box[3] - box[1]))
+
+
+def step(project, step_id) -> dict:
+    return next(entry for entry in project["steps"] if entry["id"] == step_id)
+
+
+def test_the_ocr_pdf_holds_the_ai_reading_in_reading_order_with_word_boxes_on_the_printed_ink(tmp_path, binding_pdf):
+    workflow, project_id, provider = ai_project(tmp_path, binding_pdf)
+
+    project = run_and_export(workflow, project_id)
+
+    assert step(project, "export")["state"] == "done"
+    assert [record["findings"] for record in workflow.diagnostics(project_id, step(project, "export")["run_id"])
+            if record["kind"] == "export_verification"] == [[]]
+    printed = printed_words(BINDING_TEXT)
+    exported = exported_words(workflow, project_id)
+    assert [text for text, _ in exported] == [text for text, _ in printed]
+    assert [text for (text, box), (_, ink) in zip(exported, printed) if not on_ink(box, ink)] == []
+    [request] = provider.requests_for(PURPOSE)
+    assert (request.model, request.effort) == ("gpt-6.1-terra", "high")
+
+
+LOCAL = ("import", "prepare", "regions", "ocr")
+
+
+def local_steps(tmp_path, provider):
+    shipped = implementations()
+    return Workflow(ProjectStore(tmp_path / "library"), language=provider,
+                    steps={step_id: shipped[step_id] for step_id in LOCAL})
+
+
+def test_with_the_switch_off_tesseract_reads_the_text_and_no_ai_reads_a_region(tmp_path, binding_pdf):
+    provider = default_provider()
+    workflow = local_steps(tmp_path, provider)
+    project_id = workflow.create(binding_pdf, settings={"ai_reading": False})["id"]
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert provider.requests_for(PURPOSE) == []
+    words = workflow.overlay(project_id, "ocr", 0)["words"]
+    assert words and all(isinstance(word["confidence"], float) for word in words if word["text"])
+
+
+def test_new_projects_read_with_ai_and_a_project_made_before_the_switch_keeps_local_ocr(
+        tmp_path, binding_pdf, real_ai_reading, monkeypatch):
+    monkeypatch.setitem(settings.DEFAULTS, "ai_reading", real_ai_reading)
+    provider = default_provider()
+    workflow = local_steps(tmp_path, provider)
+
+    assert workflow.create(binding_pdf)["settings"]["ai_reading"] is True
+    older = workflow.create(binding_pdf)["id"]
+    workflow.store.mutate(older, lambda project: project["settings"].pop("ai_reading"))
+    workflow.run(older)
+    assert provider.requests_for(PURPOSE) == []
+
+
+def test_the_switch_is_validated_and_offered_in_the_project_settings(client, source_pdf):
+    project = upload(client, source_pdf).json()
+    url = f"/api/projects/{project['id']}/settings"
+
+    assert client.put(url, json={"ai_reading": True}).json()["settings"]["ai_reading"] is True
+    refused = client.put(url, json={"ai_reading": "ano"})
+    assert (refused.status_code, refused.json()["detail"]) == (422, "Přepínač musí být zapnuto, nebo vypnuto.")
+    page = client.get("/").text + client.get("/app.js").text
+    assert 'id="settingsAiReading"' in page and "ai_reading: $(\"settingsAiReading\").checked" in page
+
+
+# A line the AI reads where nothing is printed: below the text, in the page's bottom margin.
+UNPRINTED = [("Dodatek", (150.0, 566.0, 196.0, 578.0))]
+
+
+@pytest.fixture(scope="module")
+def unprinted(tmp_path_factory, binding_pdf):
+    """A project whose AI reading has a word that ink placement cannot place, run and exported."""
+    provider = default_provider().on("readthrough", {"words": [{"line": 1, "word": "Obecní", "reason": "Scripted."}]})
+    workflow, project_id, provider = ai_project(tmp_path_factory.mktemp("unprinted"), binding_pdf, provider=provider,
+                                                extra=[UNPRINTED])
+    return workflow, project_id, run_and_export(workflow, project_id), provider
+
+
+def test_a_word_without_ink_keeps_an_estimated_box_along_its_line_and_is_no_review_item(unprinted):
+    workflow, project_id, project, _ = unprinted
+
+    assert step(project, "export")["state"] == "done"
+    exported = dict(exported_words(workflow, project_id))
+    x0, y0, x1, y1 = UNPRINTED[0][1]
+    box = exported["Dodatek"]
+    width = x1 - x0  # the AI's own box, shifted by PrintedReading
+    assert x0 <= box[0] < box[2] <= x1 + width / 2 and y0 - 10 <= box[1] < box[3] <= y1 + 10
+    assert workflow.review_queue(project_id)["items"] == []
+
+
+def test_no_local_problem_signal_or_read_through_spot_appears_on_an_ai_read_region(unprinted):
+    # The page holds the planted doubtful readings "Rych4ald" and "Zbrdlíkov", which the local signals flag.
+    workflow, project_id, _, provider = unprinted
+
+    assert workflow.overlay(project_id, "problems", 0)["spots"] == []
+    assert provider.requests_for("readthrough") == []
+
+
+def test_the_preview_shows_how_each_region_was_read_and_which_word_boxes_are_estimated(unprinted):
+    workflow, project_id, _, _ = unprinted
+
+    overlay = workflow.overlay(project_id, "ocr", 0)
+
+    assert [(word["text"], word["estimated"]) for word in overlay["words"] if word.get("estimated")] == [
+        ("Dodatek", "u řádku není inkoust")]
+    assert all(word["confidence"] is None for word in overlay["words"])
+    [region] = overlay["regions"]
+    assert (region["method"], region["model"], region["estimated"]) == ("ai_reading", "gpt-6.1-terra", 1)
+    assert region["words"] == len(printed_words(BINDING_TEXT)) + 1 and region["seconds"] >= 0
+    assert region["tokens"] == SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"]
+
+
+def test_the_report_names_how_each_region_was_read_with_its_time_tokens_and_estimated_boxes(unprinted):
+    workflow, project_id, _, _ = unprinted
+
+    ocr = workflow.report(project_id)["sections"]["ocr"]
+
+    assert ocr["method"] == "ai_reading"
+    [page] = ocr["pages"]
+    tokens = SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"]
+    assert (page["words"], page["estimated"], page["tokens"]) == (len(printed_words(BINDING_TEXT)) + 1, 1, tokens)
+    [region] = page["regions"]
+    assert (region["id"], region["method"], region["model"], region["estimated"], region["tokens"]) == (
+        "p1-r1", "ai_reading", "gpt-6.1-terra", 1, tokens)
+    assert (ocr["words"], ocr["estimated"], ocr["tokens"]) == (page["words"], 1, tokens)
+    summary = workflow.report_summary(project_id)
+    assert "## AI reading" in summary
+    assert f"| 1 | p1-r1 | AI reading (codex gpt-6.1-terra, high) | {page['words']} | 1 |" in summary
+
+
+def test_a_missing_reading_cli_fails_the_step_with_a_czech_message_before_any_request(tmp_path, binding_pdf,
+                                                                                        monkeypatch):
+    monkeypatch.setenv("OCRMAKER_CODEX", str(tmp_path / "no-codex-here"))
+    provider = default_provider()
+    workflow = Workflow(ProjectStore(tmp_path / "library"), language={"claude": provider, "codex": CodexProvider()},
+                        steps={step_id: implementations()[step_id] for step_id in LOCAL})
+    project_id = workflow.create(binding_pdf, settings={"ai_reading": True})["id"]
+
+    project = workflow.run(project_id)
+
+    ocr = step(project, "ocr")
+    assert (ocr["state"], ocr["message"]) == ("failed", CODEX_MISSING)
+    assert [record for record in workflow.diagnostics(project_id, ocr["run_id"])
+            if record["kind"] == "ai_request" and record["step"] == "ocr"] == []
+
+
+def test_layout_finds_headings_by_size_and_the_articles_follow_the_regions_on_an_ai_reading(tmp_path):
+    pdf = printed_pdf(tmp_path / "zpravodaj-2000-05.pdf", [CROSSING])
+    provider = default_provider().on(regions.PURPOSE, READING)
+    workflow, project_id, _ = ai_project(tmp_path, pdf, provider=provider, printed=printed_layout_words(CROSSING))
+
+    project = run_and_export(workflow, project_id)
+
+    assert step(project, "export")["state"] == "done"
+    page = workflow.result(project_id, "ocr").read_json(page_file(0))
+    layout = workflow.result(project_id, "layout").read_json(page_file(0))
+    texts = {word["id"]: word["text"] for line in page["lines"] for word in line["words"]}
+    kinds = {texts[block["lines"][0][0]]: block["kind"] for block in layout["blocks"]}
+    assert kinds == {"Oprava": "heading", "Obecní": "body", "Nové": "heading", "Knihovna": "body",
+                     "Stavební": "body", "Čtenáři": "body"}
+    words = extracted_words(workflow, project)
+    assert similarity(words, words_of(CROSSING, CROSSING_READING)) > 0.95
+
+
+def test_a_turned_region_is_read_upright_and_its_word_boxes_lie_on_the_printed_ink(tmp_path):
+    pdf = printed_pdf(tmp_path / "zpravodaj-2000-06.pdf", [SIDE])
+    side = [round(392 * 1000 / 420) - 5, round(120 * 1000 / 595) - 5, round(410 * 1000 / 420) + 5,
+            round(470 * 1000 / 595) + 5]
+    answer = {"parts": [part("Oprava školy", grid("A-head", "A1")),
+                        {"kind": "header", "title": "Zpravodaj", "regions": [{"box": side, "orientation": "90"}]}]}
+    provider = default_provider().on(regions.PURPOSE, answer)
+    printed = printed_layout_words(SIDE)
+    workflow, project_id, _ = ai_project(tmp_path, pdf, provider=provider, printed=printed)
+
+    project = run_and_export(workflow, project_id)
+
+    assert step(project, "export")["state"] == "done"
+    page = workflow.result(project_id, "ocr").read_json(page_file(0))
+    turned = [word for line in page["lines"] if line["region"] == "p1-r2" for word in line["words"]]
+    assert [word["text"] for word in turned] == SIDE[2].words
+    ink = dict(printed[-len(SIDE[2].words):])
+    assert [word["text"] for word in turned if not on_ink(word["bbox"], ink[word["text"]])] == []

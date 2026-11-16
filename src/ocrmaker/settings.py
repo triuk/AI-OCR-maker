@@ -29,7 +29,14 @@ DEFAULTS = {
     # A run stops at Layout until the person approves the layout regions; on, the AI's layout is
     # approved at once (batch work, the benchmark).
     "layout_auto_approve": False,
+    # Step "Čtení textu": an AI reads every layout region (ADR 0007); off, Local OCR's text is the text. Meant to go
+    # once AI reading is accepted.
+    "ai_reading": True,
 }
+
+# Settings stored before a setting existed take these values instead of its default: a project made before AI
+# reading keeps Local OCR.
+EARLIER = {"ai_reading": False}
 
 
 def _language(value):
@@ -100,6 +107,7 @@ VALIDATORS = {
     "reconstruction_accept_confidence": _confidence,
     "web_lookup": _switch,
     "layout_auto_approve": _switch,
+    "ai_reading": _switch,
 }
 assert set(VALIDATORS) == set(DEFAULTS)
 
@@ -109,7 +117,7 @@ def merged(current: dict, changes: dict) -> dict:
     unknown = sorted(set(changes) - set(VALIDATORS))
     if unknown:
         raise ValueError(f"Neznámé nastavení: {', '.join(unknown)}.")
-    result = DEFAULTS | current
+    result = DEFAULTS | (EARLIER if current else {}) | current
     for key, value in changes.items():
         result[key] = VALIDATORS[key](value)
     if result["problem_unreadable_confidence"] > result["problem_doubtful_confidence"]:

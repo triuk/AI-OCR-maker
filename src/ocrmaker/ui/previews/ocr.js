@@ -1,5 +1,7 @@
 "use strict";
-// Local OCR step preview: every word box coloured by Tesseract's confidence; hovering shows text and confidence.
+// Step "Čtení textu" preview. Local OCR: every word box coloured by Tesseract's confidence; hovering shows text and
+// confidence. AI reading: every region outlined with how it was read (model, time, tokens), every word box placed on
+// the ink, inferred words and estimated boxes (no ink found along the line, ocrmaker/inkplacement.py) marked apart.
 (function () {
   const {pageViewer, box} = window.ocrmaker;
   // Confidence bands, best first: [lowest confidence, CSS class, Czech legend label].
@@ -8,10 +10,30 @@
   const band = confidence => BANDS.find(([lowest]) => confidence >= lowest)[1];
   // An empty word box is ink Tesseract left unread (ocrmaker/inkgaps.py); it has no text and no confidence.
   const EMPTY = ["ocr-empty", "prázdný rámeček slova"];
+  // AI reading: a word read clearly, a word the AI did not see clearly, a word whose box is estimated, a region.
+  const AI = {read: ["ocr-ai", "slovo přečtené AI"], inferred: ["ocr-inferred", "AI neviděla jasně"],
+              estimated: ["ocr-estimated", "odhadnutý rámeček (bez inkoustu)"], region: ["ocr-region", "oblast"]};
   const percent = value => `${Math.round(value)} %`;
+  const count = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
+  const tokens = value => (value == null ? "neznámo tokenů" : `${value.toLocaleString("cs-CZ")} tokenů`);
+  const readBy = region => (region.method === "ai_reading" && region.model
+    ? `AI čtení (${region.provider} ${region.model}, ${region.effort})` : region.method === "ai_reading" ? "AI čtení"
+      : "lokální OCR");
+
+  function describeAi(overlay, page) {
+    const regions = overlay.regions || [];
+    const estimated = regions.reduce((sum, region) => sum + (region.estimated || 0), 0);
+    const seconds = regions.reduce((sum, region) => sum + (region.seconds || 0), 0);
+    const known = regions.filter(region => region.attempts).map(region => region.tokens);
+    const total = known.includes(null) ? null : known.reduce((sum, value) => sum + value, 0);
+    return `Strana ${page.index + 1}: ${count(overlay.words.length, "slovo", "slova", "slov")} přečetla AI `
+      + `v ${count(regions.length, "oblasti", "oblastech", "oblastech")}, ${Math.round(seconds)} s, ${tokens(total)}`
+      + (estimated ? `, ${count(estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}` : "");
+  }
 
   function describe(overlay, page) {
     if (!overlay) return `Strana ${page.index + 1}: bez výsledku rozpoznávání`;
+    if (overlay.method === "ai_reading") return describeAi(overlay, page);
     const words = overlay.words.filter(word => word.text);
     const empty = overlay.words.length - words.length;
     if (!words.length) return `Strana ${page.index + 1}: žádné rozpoznané slovo` + (empty ? `, ${empty} prázdných rámečků` : "");
@@ -21,7 +43,22 @@
       + (weak ? `, ${weak} slov pod 75 %` : "") + (empty ? `, ${empty} prázdných rámečků` : "");
   }
 
+  function drawAi(layer, overlay) {
+    for (const region of overlay.regions || []) {
+      box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
+                        "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
+                          + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`}, layer);
+    }
+    for (const word of overlay.words) {
+      const kind = word.estimated ? AI.estimated : word.inferred ? AI.inferred : AI.read;
+      const notes = [word.inferred ? AI.inferred[1] : "", word.estimated ? `Odhadnutý rámeček: ${word.estimated}` : ""];
+      box(word.bbox, {class: `ocr-word ${kind[0]}`,
+                      "data-tip": [`„${word.text}“`, ...notes.filter(Boolean), word.id].join("\n")}, layer);
+    }
+  }
+
   function draw(layer, overlay) {
+    if (overlay.method === "ai_reading") return drawAi(layer, overlay);
     for (const word of overlay.words) {
       if (!word.text) {
         box(word.bbox, {class: `ocr-word ${EMPTY[0]}`, "data-tip": `Inkoust bez rozpoznaného textu\n${word.id}`}, layer);
@@ -32,7 +69,10 @@
     }
   }
 
+  // The legend follows the project's switch (a page drawn by the other method keeps its own colours).
   window.stepPreviews.ocr = (container, project, step) => pageViewer(container, project, step, {
-    draw, describe, legend: [...BANDS.map(([, cls, label]) => ({label, cls})), {label: EMPTY[1], cls: EMPTY[0]}],
+    draw, describe, legend: project.settings.ai_reading === true
+      ? Object.values(AI).map(([cls, label]) => ({label, cls}))
+      : [...BANDS.map(([, cls, label]) => ({label, cls})), {label: EMPTY[1], cls: EMPTY[0]}],
   });
 })();

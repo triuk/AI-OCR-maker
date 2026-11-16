@@ -254,6 +254,10 @@ class LanguageProvider:
         effort is the reasoning effort (an EFFORTS id), None for DEFAULT_EFFORT."""
         raise NotImplementedError
 
+    def require(self) -> None:
+        """Raise LanguageError (code MISSING_CLI, Czech message) when the provider cannot be asked at all because
+        its CLI is not installed; nothing to check by default."""
+
 
 class LanguageProviders:
     """The providers by name. A single provider (a scripted one in tests) stands in for every name."""
@@ -297,6 +301,11 @@ class LanguageSession:
             return self._providers.get(provider).default_model()
         except LanguageError:
             return None
+
+    def require(self, provider: str | None = None) -> None:
+        """Check before any request that a provider (the project's by default) can be asked: LanguageError with
+        code MISSING_CLI when its CLI is not installed, UNAVAILABLE when there is no such provider."""
+        self._providers.get(provider or self.provider).require()
 
     def ask(self, instructions: str, data=None, *, schema: dict | None = None, images: Sequence[Path] = (),
             web_search: bool = False, purpose: str = "request", provider: str | None = None,

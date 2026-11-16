@@ -345,6 +345,7 @@ function openSettings() {
   $("settingsReconstruction").value = p.settings.reconstruction_accept_confidence;
   $("settingsWebLookup").checked = p.settings.web_lookup !== false;
   $("settingsAutoApprove").checked = p.settings.layout_auto_approve === true;
+  $("settingsAiReading").checked = p.settings.ai_reading === true;  // a project made before the switch: off
   $("settingsDialog").showModal();
 }
 
@@ -356,7 +357,8 @@ async function saveSettings(event) {
     project_dictionary: $("settingsDictionary").value,
     reconstruction_accept_confidence: Number($("settingsReconstruction").value),
     web_lookup: $("settingsWebLookup").checked,
-    layout_auto_approve: $("settingsAutoApprove").checked});
+    layout_auto_approve: $("settingsAutoApprove").checked,
+    ai_reading: $("settingsAiReading").checked});
   $("settingsDialog").close();
   await refresh();
 }

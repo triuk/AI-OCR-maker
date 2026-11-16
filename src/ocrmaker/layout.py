@@ -144,6 +144,10 @@ class _Block:
 
 
 def _x_heights(word: dict, matrix) -> list[float]:
+    """The x-heights of a word's letters without ascenders or descenders; an AI-read word has no chars but the
+    x-height ink placement measured on its line (ocrmaker.words)."""
+    if "chars" not in word:
+        return [word["x_height"]] if word.get("x_height") else []
     heights = []
     for char in word.get("chars") or ():
         if char["text"] in X_LETTERS:

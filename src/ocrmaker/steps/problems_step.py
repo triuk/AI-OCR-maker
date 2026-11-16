@@ -1,6 +1,9 @@
 """Problem detection: flags unreadable words and doubtful readings with local signals (ocrmaker.problems),
 then lets the AI read each page's text through and flags the words that do not fit (ocrmaker.readthrough).
 
+Neither runs on layout regions an AI read (ocrmaker.aireading): their signals are tuned to Local OCR's
+mistakes. The read-through reads a page as a whole, so it skips a page holding any AI-read region.
+
 Without an AI provider the read-through is skipped (AI reconstruction warns about the missing AI where it
 matters, at the spots it cannot resolve); an invalid answer leaves the page with
 its local spots and a warning; any other AI failure (usage limit, login, timeout) fails the step.
@@ -44,7 +47,7 @@ from ..problems import DOUBTFUL, KINDS, THRESHOLDS, UNREADABLE, detect
 from ..reading_order import ORDER_FILE, ORDER_STEP
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..wording import on_pages
-from ..words import OCR_STEP, page_file, read_page
+from ..words import OCR_STEP, ai_read_regions, page_file, read_page
 
 PROBLEMS_FILE = "problems.json"
 
@@ -91,6 +94,11 @@ class ProblemsStep(Step):
             ctx.progress(page["index"], len(pages), f"Stránka {page['index'] + 1} z {len(pages)}")
             started = time.monotonic()
             recognised = read_page(ocr, page["index"]) or {"index": page["index"], "lines": []}
+            # The local signals and the read-through are tuned to Local OCR's mistakes: they skip AI-read regions,
+            # and the read-through (which reads the page as a whole) skips a page holding any.
+            ai_read = ai_read_regions(recognised)
+            recognised = {**recognised, "lines": [line for line in recognised["lines"]
+                                                  if line.get("region") not in ai_read]}
             raster = page["raster"]
             band = edgeband.band_words(recognised, ctx.result(raster["step"]).path(raster["file"]),
                                        raster["to_raster"]) if recognised["lines"] else set()
@@ -99,7 +107,10 @@ class ProblemsStep(Step):
                            doubtful_below=thresholds["problem_doubtful_confidence"], known=known, edge_band=band)
             layout = read_layout_page(layout_result, page["index"]) if layout_result else None
             articles = (order_pages.get(page["index"]) or {}).get("articles")
-            spots, readthrough = self._read_through(ctx, ai, recognised, layout, articles, spots)
+            if ai_read:
+                readthrough = {"request": None, "rejected": None, "ignored": []}
+            else:
+                spots, readthrough = self._read_through(ctx, ai, recognised, layout, articles, spots)
             if readthrough["rejected"]:
                 rejected.append(page["index"] + 1)
             ctx.output.write_json(page_file(page["index"]), {"index": page["index"], "spots": spots,
