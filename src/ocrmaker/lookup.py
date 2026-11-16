@@ -2,10 +2,12 @@
 
 The spots are AI reconstruction's records with status "unresolved" (`ocrmaker.reconstruction`): a low
 confidence reading, a spot the AI left unanswered, or one whose answer was rejected. For each one the step
-builds at most two short queries (`queries`): the AI's candidate, and the local reading when it differs
-(a partial reading of an unreadable spot only without a candidate), or the context alone; each with up to
-CONTEXT_WORDS printed words on either side, never longer than MAX_QUERY_CHARS. Only these snippets and the
-spot's crops are sent, in one request per page with `web_search=True`; whole pages or long passages never are.
+builds at most two short queries (`queries`): the AI's candidate, and the page's reading (Local OCR's or the AI
+reading's) when it differs (a partial reading of an unreadable spot only without a candidate), or the context
+alone; each with up to CONTEXT_WORDS printed words on either side, never longer than MAX_QUERY_CHARS. Only these
+snippets and the spot's crops are sent, in one request per page with `web_search=True`; whole pages or long
+passages never are. The prompt names who read the page (`instructions`): Local OCR, or the AI reading on a page
+with AI-read regions (ADR 0007); ADR 0001 binds both.
 The answer lists the spots the web settled, with the queries run, the printed words, a confidence (0-100), a
 short answer and the source URLs (`check`). A spot is settled when the item is valid, its confidence reaches
 the setting `reconstruction_accept_confidence` and it names at least one source URL.
@@ -44,6 +46,7 @@ from __future__ import annotations
 import re
 
 from .problems import DOUBTFUL
+from .words import AI_READING, LOCAL_OCR
 
 LOOKUP_STEP = "lookup"
 LOOKUP_FILE = "lookup.json"
@@ -61,11 +64,11 @@ MAX_ANSWER_CHARS = 300
 SETTLED, INSUFFICIENT, NOT_FOUND, INVALID = "settled", "insufficient", "not_found", "invalid"
 NO_QUERY, UNAVAILABLE, REJECTED, DISABLED = "no_query", "unavailable", "rejected", "disabled"
 
-INSTRUCTIONS = f"""\
+_PROMPT = """\
 You settle problem spots in the OCR of a scanned printed page (a newsletter, magazine or book, usually Czech) \
-with web searches. A problem spot is a word, or a few words, that neither the local OCR nor an AI reading of \
-the image could determine with confidence: typically a name, a place, a title, a number or a fixed phrase. \
-For each spot you get its ids, the partial local reading, the AI's candidate (possibly wrong or missing), a \
+with web searches. A problem spot is a word, or a few words, that neither {readers} could determine with confidence: \
+typically a name, a place, a title, a number or a fixed phrase. \
+For each spot you get its ids, {reading}, the AI's candidate (possibly wrong or missing), a \
 few words printed before and after it, ready-made search queries, and the numbers of image crops of the page \
 in which the spot is outlined in red.
 
@@ -83,6 +86,18 @@ the crop.
 - answer: what the source says, one short sentence or quote. sources: the URLs of the pages that show it.
 - reasoning: one short sentence.
 - Leave out a spot the web does not settle rather than guess. Answer only with JSON matching the schema."""
+
+# The prompt's words for who read the page: Local OCR or an AI reading (ocrmaker.aireading, ADR 0007).
+_READERS = {
+    LOCAL_OCR: {"readers": "the local OCR nor an AI reading of the image", "reading": "the partial local reading"},
+    AI_READING: {"readers": "the AI reading of the page nor an AI reconstruction from the image",
+                 "reading": "the AI reading"},
+}
+
+
+def instructions(method: str) -> str:
+    """The prompt for a page read by `method` (`ocrmaker.words`: Local OCR or AI reading); ADR 0001 binds both."""
+    return _PROMPT.format(MAX_QUERY_CHARS=MAX_QUERY_CHARS, **_READERS[method])
 
 SCHEMA = {
     "type": "object",
@@ -158,7 +173,8 @@ def queries(record: dict) -> dict:
     reading = " ".join(spot["reading"] for spot in record["input"]["spots"] if spot["reading"])
     candidate = " ".join(record["candidate"]) if record.get("candidate") else None
     before, after = _context(_tokens(record["input"].get("text")), set(ids))
-    # The partial reading of an unreadable spot is a fragment: it is searched only when there is no candidate.
+    # The partial reading of an unreadable spot (Local OCR's) is a fragment: it is searched only when there is no
+    # candidate.
     whole = all(spot["kind"] == DOUBTFUL for spot in record["input"]["spots"])
     terms = [_clean(term) for term in (candidate, reading if whole or not candidate else None) if term]
     built = []

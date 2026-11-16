@@ -15,7 +15,7 @@ from ..pages import PREPARED_STEP, read_pages
 from ..reconstruction import ACCEPTED, RECONSTRUCT_STEP, UNRESOLVED
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..transcription import MARKER
-from ..words import OCR_STEP, page_file, read_page
+from ..words import AI_READING, LOCAL_OCR, OCR_STEP, ai_read_regions, page_file, read_page
 from ..wording import on_pages
 
 THRESHOLD_SETTING = "reconstruction_accept_confidence"
@@ -109,7 +109,9 @@ class LookupStep(Step):
                       "images": [numbers[name] for name in record["input"]["images"] if name in numbers]}
                      for record in asked]
             data = {"page": page["index"] + 1, "language": ctx.settings.get("language"), "spots": spots}
-            answer = ctx.language.ask(rules.INSTRUCTIONS, data, schema=rules.SCHEMA, images=images,
+            recognised = read_page(ctx.result(OCR_STEP), page["index"]) or {}
+            method = AI_READING if ai_read_regions(recognised) else LOCAL_OCR
+            answer = ctx.language.ask(rules.instructions(method), data, schema=rules.SCHEMA, images=images,
                                       web_search=True, purpose=rules.PURPOSE)
             entry["request"] = answer.request
             if not isinstance(answer.data, dict) or not isinstance(answer.data.get("lookups"), list):

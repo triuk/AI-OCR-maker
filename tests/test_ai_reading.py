@@ -656,6 +656,15 @@ def test_an_unresolved_inferred_word_keeps_the_ai_reading_in_the_export_and_is_l
     assert (item["signals"], item["method"]) == (["inferred"], "ai_reading")
 
 
+def test_the_web_lookup_of_an_ai_read_page_names_the_ai_reading_as_the_spots_reading(inferred):
+    _, _, _, provider = inferred
+
+    [request] = provider.requests_for("lookup")
+
+    assert "For each spot you get its ids, the AI reading," in request.instructions
+    assert "local" not in request.instructions
+
+
 def test_manual_review_says_an_ai_read_word_comes_from_the_ai_reading(inferred):
     workflow, project_id, _, _ = inferred
 
