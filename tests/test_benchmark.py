@@ -8,7 +8,8 @@ from __future__ import annotations
 import pytest
 from pdfs import SAMPLE_TEXT, scan_pdf
 
-from ocrmaker.benchmark import Benchmark, summary
+from ocrmaker import settings
+from ocrmaker.benchmark import Benchmark, describe, summary
 from ocrmaker.language import USAGE_LIMIT, LanguageError
 
 
@@ -79,3 +80,18 @@ def test_a_reference_whose_pages_differ_from_the_scan_is_refused(tmp_path, langu
     reference = scan_pdf(tmp_path / "scan-ocr.pdf", pages=1, invisible_text="Rychvald")
     with pytest.raises(ValueError, match="do not match"):
         benchmark.add_document("sample", source, reference)
+
+
+def test_a_trial_configuration_without_the_ai_reading_switch_keeps_local_ocr_and_names_the_switch(
+        tmp_path, language_provider, real_ai_reading, monkeypatch):
+    # The Tesseract baseline is a trial with AI reading off, as configurations written before the switch were.
+    monkeypatch.setitem(settings.DEFAULTS, "ai_reading", real_ai_reading)
+    benchmark = Benchmark(tmp_path / "benchmark", language=language_provider)
+    benchmark.add_document("sample", *sample_document(tmp_path))
+
+    trial, = benchmark.run({"ai_provider": "claude"})
+
+    assert trial["settings"]["ai_reading"] is False
+    assert language_provider.requests_for("ai_reading_boxes") == []
+    assert summary(trial)["config"].endswith("lokální OCR")
+    assert describe({**trial["settings"], "ai_reading": True}).endswith("AI čtení")

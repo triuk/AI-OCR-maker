@@ -157,8 +157,10 @@ class Benchmark:
         return record
 
     def _trial(self, name: str, changes: dict, label: str | None) -> dict:
-        # A trial measures the automatic result: the AI's layout regions are approved as they come (no person).
-        settings = project_settings.merged({}, changes | {"layout_auto_approve": True})
+        # A trial measures the automatic result: the AI's layout regions are approved as they come (no person). A
+        # configuration that does not name a setting added later keeps what an older project keeps: without
+        # `ai_reading` it is the Local OCR (Tesseract) baseline.
+        settings = project_settings.merged({}, project_settings.EARLIER | changes | {"layout_auto_approve": True})
         shared = LOCAL_STEPS
         # The code the trial runs is the one checked out when it starts; a commit made meanwhile is not.
         code, revision = code_version(shared), commit()
@@ -250,9 +252,11 @@ class Benchmark:
 
 
 def describe(settings: dict) -> str:
-    """A configuration in a few words: provider, model and effort."""
+    """A configuration in a few words: provider, model and effort, and who reads the text (the AI reading switch;
+    a trial recorded before it read with Local OCR)."""
+    reader = "AI čtení" if settings.get("ai_reading") else "lokální OCR"
     return " ".join(str(part) for part in (settings["ai_provider"], settings["ai_model"] or "výchozí model",
-                                           settings["ai_effort"]))
+                                           settings["ai_effort"])) + f", {reader}"
 
 
 # Command line: python -m ocrmaker.benchmark <command> --------------------------------------------------
