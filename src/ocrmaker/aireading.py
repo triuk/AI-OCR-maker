@@ -12,9 +12,12 @@ holding spaces becomes several words sharing its box along x by their numbers of
 word, and a line without words is dropped. Swapped box corners are put right; nothing else is repaired.
 
 An answer is incomplete (`incomplete`, the INCOMPLETE rule) when it holds fewer than half as many words as Local OCR
-read in the region (its words with text): the AI gave up part way. When Local OCR read nothing, every answer is
-complete. An invalid answer (not JSON, or Malformed) and an incomplete one are no reading: the step asks again, up
-to ATTEMPTS requests for a region in all (`ocrmaker.steps.ocr_step`).
+read confidently in the region (`confident_words`: its words holding a letter or digit whose confidence reaches the
+project's doubtful threshold `problem_doubtful_confidence`): the AI gave up part way. Local OCR's unsure words are
+no measure: an emblem or outline letters in a masthead give it many of them, while the AI rightly reads a few
+words there. When Local OCR read nothing confidently, every answer is complete. An invalid answer (not JSON, or
+Malformed) and an incomplete one are no reading: the step asks again, up to ATTEMPTS requests for a region in all
+(`ocrmaker.steps.ocr_step`).
 """
 from __future__ import annotations
 
@@ -201,8 +204,15 @@ def word_count(lines: list[list[dict]]) -> int:
     return sum(len(line) for line in lines)
 
 
+def confident_words(local_lines: list[dict], region_id: str, threshold: float) -> int:
+    """How many words Local OCR read confidently in a region: words holding a letter or digit whose confidence
+    reaches `threshold` (the measure of the INCOMPLETE rule)."""
+    return sum(1 for line in local_lines if line.get("region") == region_id for word in line["words"]
+               if any(char.isalnum() for char in word["text"]) and (word.get("confidence") or 0) >= threshold)
+
+
 def incomplete(lines: list[list[dict]], local_words: int) -> bool:
-    """Whether a parsed answer holds fewer than INCOMPLETE of the words Local OCR read in the region."""
+    """Whether a parsed answer holds fewer than INCOMPLETE of the words Local OCR read confidently in the region."""
     return word_count(lines) < INCOMPLETE * local_words
 
 

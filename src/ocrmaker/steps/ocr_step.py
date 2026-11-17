@@ -8,11 +8,11 @@ Local OCR goes on with the next pages. A region whose crop, prompt and model are
 is taken over from the step's stored readings (`ctx.cache`, kept across runs) without a request; each new reading is
 stored the moment it arrives. Once every region is read, its words are placed on the ink page by page
 (`place_page_regions`, `inkplacement.place`). A region is never filled with Local OCR's text. A missing reading CLI
-fails the step before any request. An invalid answer, or an incomplete one (fewer than half of Local OCR's words in
-the region, `aireading.incomplete`), is asked again, up to `aireading.ATTEMPTS` requests per region; a region that
-fails them all does not stop the others, and once they are read and stored the step pauses: it fails with a Czech
-message naming each failed region and why, advising to run it again or split the region in Layout, and offers the
-action READ_AGAIN (a run, which reads only what is not stored). Each refused answer is the diagnostic record
+fails the step before any request. An invalid answer, or an incomplete one (fewer than half of the words Local OCR
+read confidently in the region, `aireading.incomplete`), is asked again, up to `aireading.ATTEMPTS` requests per
+region; a region that fails them all does not stop the others, and once they are read and stored the step pauses:
+it fails with a Czech message naming each failed region and why, advising to run it again or split the region in
+Layout, and offers the action READ_AGAIN (a run, which reads only what is not stored). Each refused answer is the diagnostic record
 "ai_reading_rejected" and the pause records how every region came out ("ai_reading_paused"), which the paused
 run's report shows (`report_failure`). A usage limit, login error, timeout or stop fails the
 step at once, as in other AI steps, after the readings in flight have arrived and been stored. The forced fresh rerun
@@ -406,7 +406,7 @@ READ_AGAIN = "read_failed_regions"
 def _refused(refusal: dict, local_words: int) -> str:
     """Why an answer was refused, in English (the run report)."""
     if refusal["reason"] == TOO_FEW_WORDS:
-        return f"only {refusal['words']} of {local_words} words Local OCR read"
+        return f"only {refusal['words']} of {local_words} words Local OCR read confidently"
     return {MALFORMED: "an answer not in the reading form", NOT_JSON: "an answer that is not valid JSON"}[
         refusal["reason"]]
 
@@ -415,7 +415,7 @@ def _refused_czech(refusal: dict, local_words: int) -> str:
     """Why an answer was refused, in Czech (the pause message)."""
     if refusal["reason"] == TOO_FEW_WORDS:
         return (f"jen {refusal['words']} z {local_words} {'slova' if local_words == 1 else 'slov'}, "
-                f"která přečetlo lokální OCR")
+                f"která lokální OCR přečetlo s jistotou")
     return {MALFORMED: "odpověď v chybném tvaru", NOT_JSON: "odpověď, která není platný JSON"}[refusal["reason"]]
 
 
@@ -435,13 +435,14 @@ def _paused(failures: list[RegionFailed]) -> StepError:
 def plan_page_regions(ctx: StepContext, page: dict, grey: numpy.ndarray, layout_regions: list[dict], local: dict,
                       reader: RegionReader) -> list[PlannedRegion]:
     """Each layout region of a page with its crop written to the result (`crops/<region id>.png`) and handed to
-    the reader. `local` is Local OCR's page file, the measure of each region's words."""
+    the reader. `local` is Local OCR's page file, whose confident words measure each region's
+    words (`aireading.confident_words`)."""
     planned = []
     for region in layout_regions:
         crop = aireading.region_crop(grey, page["raster"], region)
         name = f"crops/{region['id']}.png"
-        local_words = sum(1 for line in local["lines"] if line.get("region") == region["id"]
-                          for word in line["words"] if word["text"])
+        local_words = aireading.confident_words(local["lines"], region["id"],
+                                                ctx.settings["problem_doubtful_confidence"])
         record = {"id": region["id"], "bbox": region["bbox"], "method": AI_READING, "crop": name,
                   "local_words": local_words}
         key = None

@@ -540,6 +540,30 @@ def test_an_incomplete_answer_is_read_again_and_the_complete_one_is_the_reading_
     assert workflow.report(project_id)["sections"]["ocr"]["pages"][0]["regions"][0]["attempts"] == 2
 
 
+def test_the_incomplete_rule_counts_only_the_words_local_ocr_read_confidently(tmp_path, binding_pdf):
+    # A masthead's emblem and outline letters give Local OCR many words it is unsure of; they are no measure of
+    # a complete answer. With the doubtful threshold above every word's confidence, Local OCR read nothing
+    # confidently, and the AI's first line is a complete answer.
+    workflow, project_id, provider = ai_project(tmp_path, binding_pdf, steps=LOCAL,
+                                                settings={"problem_doubtful_confidence": 100.0},
+                                                answer=lambda request, reading: first_line(reading(request)))
+
+    project = workflow.run(project_id)
+
+    assert step(project, "ocr")["state"] == "done"
+    assert len(provider.requests_for(PURPOSE)) == 1
+
+
+def test_a_word_of_no_letter_or_digit_is_no_word_local_ocr_read():
+    lines = [{"region": "p1-r1", "words": [{"text": "ZPRAVODAJ", "confidence": 96.0},
+                                           {"text": "—", "confidence": 86.0},
+                                           {"text": "(SFLVAVAD", "confidence": 0.0},
+                                           {"text": "2000", "confidence": 88.0}]},
+             {"region": "p1-r2", "words": [{"text": "Obecní", "confidence": 95.0}]}]
+
+    assert aireading.confident_words(lines, "p1-r1", 70.0) == 2
+
+
 @pytest.mark.parametrize("invalid", ["Tady je text oblasti.", {"lines": [{"words": [{"text": "Obecní"}]}]}],
                          ids=["not json", "not the reading form"])
 def test_an_invalid_answer_is_read_again(tmp_path, binding_pdf, invalid):

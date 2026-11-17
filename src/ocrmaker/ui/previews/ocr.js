@@ -20,7 +20,7 @@
   const tokens = value => (value == null ? "neznámo tokenů" : `${value.toLocaleString("cs-CZ")} tokenů`);
   // Why the AI's answer for a region was refused (ocrmaker/steps/ocr_step.py), in Czech.
   const refused = (refusal, local) => (refusal.reason === "incomplete"
-    ? `jen ${refusal.words} z ${local} slov, která přečetlo lokální OCR`
+    ? `jen ${refusal.words} z ${local} slov, která lokální OCR přečetlo s jistotou`
     : {malformed: "odpověď v chybném tvaru", not_json: "odpověď, která není platný JSON"}[refusal.reason] || refusal.reason);
   // Why a word box is estimated (ocrmaker/inkplacement.py: a reason, with the line's background in parentheses).
   const ESTIMATED = {"no ink along the line": "u řádku není inkoust", "less ink than words": "méně inkoustu než slov",

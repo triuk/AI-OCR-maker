@@ -21,6 +21,9 @@ them at 0.09 needless marks per 100 words.
 
 Rejected: the AI's own word boxes (bad, while its line boxes are good); raw Tesseract as the witness (6.9 needless marks
 per 100 words, and a narrow version caught almost nothing); falling back to Tesseract for a region the AI failed to
-read (a worse text nobody would notice). A region whose answer is invalid or holds fewer than half of Tesseract's
-words is read again, up to five times; then the step pauses with the reason, keeping every region already read, so
-the user can rerun it or split the region in Layout. ADR 0001 (faithful transcription) binds both reading prompts.
+read (a worse text nobody would notice). A region whose answer is invalid or holds fewer than half of the words
+Tesseract read confidently (holding a letter or digit, confidence at least the project's doubtful threshold) is read
+again, up to five times; then the step pauses with the reason, keeping every region already read, so the user can
+rerun it or split the region in Layout. Counting all of Tesseract's words was rejected: on the first real run a
+masthead's emblem and outline letters gave Tesseract 16 words, mostly below 50 % confidence, and the AI's right
+reading of its 6 words was refused five times. ADR 0001 (faithful transcription) binds both reading prompts.

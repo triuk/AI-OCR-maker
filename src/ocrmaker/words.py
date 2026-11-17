@@ -63,7 +63,8 @@ A page file under AI reading adds how each region was read, in the regions' orde
                                 "seconds": 12.4, "usage": {...}}],  # malformed | not_json | incomplete (words:
                                                                     # the answer's, null otherwise)
                   "seconds": 61.2, "usage": {...},  # of every attempt; language.normalized_usage, null when unknown
-                  "words": 84, "estimated": 1, "local_words": 83,
+                  "words": 84, "estimated": 1, "local_words": 83,  # local: Local OCR's confident words
+                                                                    # (aireading.confident_words)
                   "key": "3f9a…",              # its stored reading's key (aireading.reading_key), null off the raster
                   "reused": false}],           # true: taken over without a request of this run (StepCache)
      "lines": [...]}
