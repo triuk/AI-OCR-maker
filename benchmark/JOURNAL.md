@@ -98,7 +98,8 @@ Trials: no new trial; replay of the stored AI reading of trial 20261117T08023511
 `ai-reading-headings`, `replay.py`): geometry 74 -> 54, silent 83 -> 74, 36 of 5,600 boxes changed, all better on
 crops; one ● on p6's dark band changed (tighter); the user accepted pp. 1, 2, 3, 6 by eye.
 Decision: kept (PIECE_REACH 0.4, `_runs_on`, RULE_DOWN 4, LEAK 0.4, SIZE_STEP 2.0); each separation measured on
-this one document, SIZE_STEP on a single masthead. Reference: p5 "I." (Účast I. mužstva) vs reference "1." to judge.
+this one document, SIZE_STEP on a single masthead. p5 "11) Účast 1. mužstva": the AI read "1." as "I." (user
+checked the print; a silent text error, not a box one, newly visible once the tangled group came apart).
 Next: p1 "3." (outlined numeral under the masthead) keeps a box too low at its top (unchanged by this round);
 check the limits on the second document; then #49 (headings from x_height, now per type size).
 
