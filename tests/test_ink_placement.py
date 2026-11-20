@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy
 import pytest
 
 from fakes import default_provider
-from layout_pdfs import Print, Shadow, printed_layout_words, printed_pdf
+from layout_pdfs import Print, Rule, Shadow, printed_layout_words, printed_pdf
 from ocrmaker import inkplacement
 from ocrmaker.steps import implementations
 from ocrmaker.store import ProjectStore
@@ -139,3 +140,89 @@ def test_a_line_whose_background_aware_boxes_outgrow_it_keeps_the_plain_boxes(tm
 
     assert off_ink(result.words["tinted"]) == []
     assert estimated(result.words["tinted"]) == []
+
+
+# Display type (#48). A heading beside a drawing whose stroke runs above and below the heading's line, closer to its
+# first letter than a word space; a masthead line the AI reads as one line with a small word beside a large one; a
+# heading whose letters' stems are taller than three body lines (a rule finder for frames must keep them as letters).
+# On display type the AI's boxes were measured to lie within a point or two of the words (benchmark round
+# 2026-11-20 ai-reading-headings), so the reading shifts them by little.
+DRAWN = Rule("drawing", (50, 28, 62, 82), width=3)
+HEADING = Print("heading", (62, 40, 400, 72), "Kulturní středisko", size=20)
+MASTHEAD = Print("masthead", (40, 110, 300, 170), "RYCHVALD", size=40)
+ISSUE = Print("issue", (310, 148, 410, 170), "květen-červen", size=12)
+TALL = Print("tall", (40, 200, 400, 270), "MLÝN I PILA", size=46, font="helv")
+DISPLAY = [DRAWN, HEADING, MASTHEAD, ISSUE, TALL]
+
+
+def one_masthead_line(answer: dict) -> dict:
+    """The AI's answer with the masthead's large and small word read as one line."""
+    masthead = ("RYCHVALD", "květen-červen")
+    joined = [word for line in answer["lines"] for word in line["words"] if word["text"] in masthead]
+    lines = []
+    for line in answer["lines"]:
+        if not any(word["text"] in masthead for word in line["words"]):
+            lines.append(line)
+        elif not any(word in joined for other in lines for word in other["words"]):
+            lines.append({"words": joined})
+    return {"lines": lines}
+
+
+def covers(box, printed) -> bool:
+    """Whether a word box wraps its printed word's ink across: from its first to its last letter (the printed box
+    adds the font's side bearings, up to a tenth of the type's height)."""
+    bearing = 0.12 * (printed[3] - printed[1])
+    return box[0] <= printed[0] + bearing and box[2] >= printed[2] - bearing
+
+
+@pytest.fixture(scope="module")
+def display(tmp_path_factory):
+    return placed(tmp_path_factory.mktemp("display"), DISPLAY, slip=one_masthead_line, shift=0.02)
+
+
+def test_a_drawing_beside_a_heading_stays_out_of_the_heading_word_boxes(display):
+    assert off_ink(display.words["heading"]) == []
+    assert all(covers(box, ink) for _, box, ink, _ in display.words["heading"])
+
+
+def test_words_of_different_type_sizes_on_one_ai_line_get_boxes_of_their_own_size(display):
+    words = display.words["masthead"] + display.words["issue"]
+    page = display.workflow.result(display.project_id, "ocr").read_json(page_file(0))
+    x_heights = {word["text"]: word["x_height"] for line in page["lines"] for word in line["words"]}
+
+    assert off_ink(words) == [] and estimated(words) == []
+    assert all(covers(box, ink) for _, box, ink, _ in words)
+    assert x_heights["květen-červen"] < 0.5 * x_heights["RYCHVALD"]
+
+
+def test_the_stems_of_tall_letters_are_ink_not_frame_rules(display):
+    assert estimated(display.words["tall"]) == []
+    assert off_ink(display.words["tall"]) == []
+    assert all(covers(box, ink) for _, box, ink, _ in display.words["tall"])
+
+
+def letters(grey, top: int, bottom: int, left: int, right: int, *, width: int = 9, gap: int = 4) -> None:
+    """Black letters drawn as bars `width` pixels wide `gap` apart over rows top..bottom, columns left..right."""
+    for x in range(left, right - width + 1, width + gap):
+        grey[top:bottom, x:x + width] = 0
+
+
+def test_lines_running_into_each_other_through_touching_ink_are_cut_halfway_between_them():
+    # 200 dpi: a short line (hints 20 px high) whose descender touches the sparse accents of the line below, whose
+    # letters begin where the short line's search for its rows ends, so no row between the lines is empty and the
+    # lower line's letters are not seen as a line of their own
+    grey = numpy.full((300, 500), 255, dtype=numpy.uint8)
+    letters(grey, 104, 118, 100, 160)
+    letters(grey, 104, 118, 180, 240)
+    grey[118:126, 120:124] = 0                                 # the descender, down to the accents below
+    letters(grey, 125, 131, 100, 400, width=2, gap=30)         # the lower line's accents
+    letters(grey, 131, 156, 100, 400)
+    ink = inkplacement.PageInk(grey, 200)
+    short = [{"text": "celý", "hint": [100, 100, 160, 120]}, {"text": "rok", "hint": [180, 100, 240, 120]}]
+    below = [{"text": "Účast", "hint": [100, 124, 250, 158]}, {"text": "mužstva", "hint": [262, 124, 400, 158]}]
+
+    upper, lower = inkplacement.place(ink, [80, 80, 420, 200], [short, below])
+
+    assert [word["box"][3] <= 124 for word in upper] == [True, True]
+    assert [word["box"][1] >= 120 for word in lower] == [True, True]
+    assert [word["box"][0] for word in upper] == [100, 180]

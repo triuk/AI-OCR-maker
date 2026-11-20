@@ -90,6 +90,18 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-20 ai-reading-headings (feature/ai-reading, issue #48, kept)
+Hypothesis: word boxes on display type go wrong in ink placement, not in the AI's hints (which lie within 1-2 pt of
+headings): foreign ink beyond the hint is joined (logo, emblem, drawing, next column), tall stems are erased as
+frames, a line's band runs into the next line, and one AI line holds two type sizes. Four generic limits fix them.
+Trials: no new trial; replay of the stored AI reading of trial 20261117T080235119006Z-96f291 (experiment
+`ai-reading-headings`, `replay.py`): geometry 74 -> 54, silent 83 -> 74, 36 of 5,600 boxes changed, all better on
+crops; one ● on p6's dark band changed (tighter); the user accepted pp. 1, 2, 3, 6 by eye.
+Decision: kept (PIECE_REACH 0.4, `_runs_on`, RULE_DOWN 4, LEAK 0.4, SIZE_STEP 2.0); each separation measured on
+this one document, SIZE_STEP on a single masthead. Reference: p5 "I." (Účast I. mužstva) vs reference "1." to judge.
+Next: p1 "3." (outlined numeral under the masthead) keeps a box too low at its top (unchanged by this round);
+check the limits on the second document; then #49 (headings from x_height, now per type size).
+
 ### 2026-11-16 ai-reading-local (experiment, issue #33; nothing in the program changed; F4LP and the sonnet witness pass)
 Hypothesis: (1) F4's one background level per line leaves p1-r12's first letters (dark left edge of the grey
 screen) outside their boxes; a level measured along the line fixes it; (2) a text reading by another model (claude

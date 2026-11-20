@@ -8,6 +8,15 @@ box is the tight box of its ink, accents included and a descender from the line 
 ink pieces than words, the widest piece is cut at its thinnest column; a word whose box edge is such a forced cut
 still counts as placed, as it lies on its ink.
 
+Display type (headings, mastheads, boxed titles) needs four limits, each generic and measured on one document
+(benchmark round 2026-11-20 ai-reading-headings), where the AI's hints lay within a point or two of the words:
+beyond the hint a piece joins only across a gap no wider than a word space (PIECE_REACH) and only when its ink does
+not run on above or below the line (`_runs_on`: a logo or a drawing beside a heading, not a letter); a line's rows
+reaching far past the midpoint towards a neighbouring line's hint are cut there (LEAK: touching ink between lines);
+an AI line whose words differ in type size by their hints is placed as lines of one size each (`_by_size`, as a
+masthead's small issue date beside its large title); and a vertical run counts as a frame only from RULE_DOWN body
+lines up, above the stems of large letters.
+
 A word ink placement cannot place (no ink along its line, or less ink than words) gets an estimated box: its share
 of the line's hint along x in proportion to its printed width, over the hint's height, with the reason. No word is
 ever dropped.
@@ -46,16 +55,21 @@ from . import inkgaps
 REFERENCE_DPI = 200
 LINE_PT = 10            # the body line height the ink masks are computed for (28 px at 200 dpi)
 RULE_ACROSS = 2.0       # an unbroken run of ink this many line heights long is a rule ...
-RULE_DOWN = 3.0         # ... and one this many line heights high is a frame, a column rule or a shadow's edge
+RULE_DOWN = 4.0         # ... and one this many line heights high is a frame, a column rule or a shadow's edge (a
+                        # heading's stems reach 3.3)
 RULE_PAD = 2            # pixels (at 200 dpi) erased around a rule, what the averaging adds
 ROW_REACH = 0.6         # rows searched above and below the hint, in hint heights
+LEAK = 0.4              # a band reaching this many hint heights past the midpoint to a neighbouring hint is cut there
+SIZE_STEP = 2.0         # words of one AI line whose hints differ this many times in height and in width per letter
+                        # are of different type sizes and are placed as lines of their own
 MIN_CORE = 0.3          # a run of dense rows at least this many hint heights high is another line's core
 CORE = 0.35             # rows with at least this share of the line's densest row are the line's core
 EMPTY_ROW = 0.02        # a row with less ink than this share of the densest row separates lines
 MIN_PEAK = 2            # a line's densest row holds at least this many ink pixels (at 200 dpi)
 MIN_HINT = 4.0          # a hint is taken as at least this many pixels high (at 200 dpi)
 COLUMN_REACH = 2.0      # columns searched left and right of the hint, in hint heights
-PIECE_REACH = 0.8       # beyond the hint, ink is followed across gaps of up to this many hint heights
+PIECE_REACH = 0.4       # beyond the hint, ink is followed across gaps of up to this many hint heights ...
+RUNS_ON = 0.25          # ... to a piece whose ink does not run on this many hint heights above or below the line
 AREA_PAD = 0.5          # the search may leave the region's box by this many hint heights
 MIN_PIXELS = 6          # an ink piece beyond the hint with fewer ink pixels (at 200 dpi, an area) is a speck
 ACCENT_GAP = 0.15       # ink above or below a word's body within this many hint heights belongs to it (accents)
@@ -127,6 +141,40 @@ def place(ink: PageInk, area, lines: list[list[dict]]) -> list[list[dict]]:
     {"box": [x0, y0, x1, y1] pixels, "estimated": None or the reason its box is estimated (NO_INK or LESS_INK, on a
     line measured against its background followed by SCREENED or INVERSE in parentheses),
     "x_height": the height of its line's core rows in pixels, None for an estimated box}."""
+    parts = [_by_size(line) for line in lines]
+    segments = [segment for line in parts for segment in line]
+    placed = _place_segments(ink, area, segments)
+    joined, start = [], 0
+    for line in parts:
+        joined.append([word for segment in placed[start:start + len(line)] for word in segment])
+        start += len(line)
+    return joined
+
+
+def _by_size(line: list[dict]) -> list[list[dict]]:
+    """A line of the reading cut where the type size changes: between two words with letters whose hints differ
+    by at least SIZE_STEP in both height and width per letter (`_weight`), the larger word larger in both. Words
+    without letters stay with the word before them (the first such words with the word after them)."""
+    def size(word: dict) -> tuple[float, float]:
+        x0, y0, x1, y1 = word["hint"]
+        return max(y1 - y0, 1.0), max(x1 - x0, 0.1) / _weight(word["text"])
+
+    segments: list[list[dict]] = [[]]
+    last = None
+    for word in line:
+        if any(char.isalnum() for char in word["text"]):
+            if last is not None:
+                (h0, w0), (h1, w1) = size(last), size(word)
+                if (min(h0, h1) * SIZE_STEP <= max(h0, h1) and min(w0, w1) * SIZE_STEP <= max(w0, w1)
+                        and (h0 > h1) == (w0 > w1)):
+                    segments.append([])
+            last = word
+        segments[-1].append(word)
+    return segments
+
+
+def _place_segments(ink: PageInk, area, lines: list[list[dict]]) -> list[list[dict]]:
+    """place on lines of one type size each."""
     hints = [_union(word["hint"] for word in line) for line in lines]
     placed = []
     for position, (line, hint) in enumerate(zip(lines, hints)):
@@ -314,6 +362,15 @@ def _tight(ink: PageInk, box: list[int]) -> list[int]:
     return [x0, y0, x1, y1]
 
 
+def _runs_on(ink: PageInk, top: int, bottom: int, x0: int, x1: int, reach: float) -> bool:
+    """Whether ink in columns x0..x1 runs on unbroken for `reach` rows beyond the line's rows top..bottom, above or
+    below: a drawing or a logo taller than the line, not a letter of it."""
+    reach = max(2, round(reach))
+    above = ink.mask[max(0, top - reach):top, x0:x1].any(axis=1)
+    below = ink.mask[bottom:min(ink.height, bottom + reach), x0:x1].any(axis=1)
+    return bool((len(above) == reach and above.all()) or (len(below) == reach and below.all()))
+
+
 def _place_line(ink: PageInk, hint, texts: list[str], area, blockers) -> dict:
     """Word boxes (page pixels) for the words read on the line a hint points at: {"boxes": one per word or None,
     "reason": why there are none, "x_height": the line's core height}. `blockers` are the hints of the region's
@@ -329,6 +386,12 @@ def _place_line(ink: PageInk, hint, texts: list[str], area, blockers) -> dict:
     if found is None:
         return none(NO_INK)
     top, bottom, core_top, core_bottom = found
+    # A band reaching far past the midpoint towards a neighbouring line's hint has run into that line: cut it there.
+    above, below = _midpoints(hint, blockers)
+    if above is not None and top < above - LEAK * height:
+        top = min(math.ceil(above), core_top)
+    if below is not None and bottom > below + LEAK * height:
+        bottom = max(int(below), core_bottom)
     reach = COLUMN_REACH * height
     left = max(area[0] - AREA_PAD * height, hx0 - reach, 0)
     right = min(area[2] + AREA_PAD * height, hx1 + reach, ink.width)
@@ -354,6 +417,8 @@ def _place_line(ink: PageInk, hint, texts: list[str], area, blockers) -> dict:
     def joins(k: int) -> bool:
         start, end = runs[k]
         if window[:, start:end].sum() < speck:
+            return False
+        if _runs_on(ink, top, bottom, left + start, left + end, RUNS_ON * height):
             return False
         return not inkgaps.continues_vertically(ink.page, top, bottom, left + start, left + end, height)
 
@@ -477,13 +542,19 @@ def _line_limits(hints: list, k: int, ink: PageInk) -> tuple[float, float]:
     shares columns with it; half the hint's height beyond the hint where there is none."""
     hint = hints[k]
     height = ink.hint_height(hint)
+    top, bottom = _midpoints(hint, hints[:k] + hints[k + 1:])
+    return (hint[1] - 0.5 * height if top is None else top), (hint[3] + 0.5 * height if bottom is None else bottom)
+
+
+def _midpoints(hint, others: list) -> tuple[float | None, float | None]:
+    """The rows halfway between a line's hint and the nearest other hint above and below that shares columns with
+    it; None where there is none."""
     centre = (hint[1] + hint[3]) / 2
-    others = [other for j, other in enumerate(hints)
-              if j != k and min(other[2], hint[2]) - max(other[0], hint[0]) > 0]
-    above = [other for other in others if (other[1] + other[3]) / 2 < centre]
-    below = [other for other in others if (other[1] + other[3]) / 2 > centre]
-    top = (max(above, key=lambda o: o[1] + o[3])[3] + hint[1]) / 2 if above else hint[1] - 0.5 * height
-    bottom = (hint[3] + min(below, key=lambda o: o[1] + o[3])[1]) / 2 if below else hint[3] + 0.5 * height
+    sharing = [other for other in others if min(other[2], hint[2]) - max(other[0], hint[0]) > 0]
+    above = [other for other in sharing if (other[1] + other[3]) / 2 < centre]
+    below = [other for other in sharing if (other[1] + other[3]) / 2 > centre]
+    top = (max(above, key=lambda o: o[1] + o[3])[3] + hint[1]) / 2 if above else None
+    bottom = (hint[3] + min(below, key=lambda o: o[1] + o[3])[1]) / 2 if below else None
     return top, bottom
 
 

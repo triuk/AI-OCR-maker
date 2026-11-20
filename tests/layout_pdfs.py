@@ -28,6 +28,7 @@ class Print:
     # dots stand for a scan that blurs the screen)
     dots: tuple[float, float] = (0.31, 0.0)
     tint: float | None = None  # a flat grey (0 black, 1 white) under the text, as a tinted box
+    font: str = "tiro"  # the typeface (pdfs.czech_font_buffer): "tiro" Times-like, "helv" a sans serif
 
     @property
     def words(self) -> list[str]:
@@ -149,7 +150,8 @@ def _printed(document: pymupdf.Document, items: list[Print | Rule | Sketch], siz
         upright = rect if item.turn % 180 == 0 else pymupdf.Rect(
             centre.x - rect.height / 2, centre.y - rect.width / 2, centre.x + rect.height / 2,
             centre.y + rect.width / 2)
-        overflow = writer.fill_textbox(upright, item.text, font=font, fontsize=item.size)
+        face = font if item.font == "tiro" else pymupdf.Font(fontbuffer=czech_font_buffer(item.font))
+        overflow = writer.fill_textbox(upright, item.text, font=face, fontsize=item.size)
         assert not overflow, f"{item.key} does not fit its box"
         writer.write_text(page, morph=(centre, pymupdf.Matrix(item.turn)) if item.turn else None,
                           color=(1, 1, 1) if item.inverse else None)
