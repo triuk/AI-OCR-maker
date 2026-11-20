@@ -226,3 +226,18 @@ def test_lines_running_into_each_other_through_touching_ink_are_cut_halfway_betw
     assert [word["box"][3] <= 124 for word in upper] == [True, True]
     assert [word["box"][1] >= 120 for word in lower] == [True, True]
     assert [word["box"][0] for word in upper] == [100, 180]
+
+
+def test_a_tall_glyph_whose_middle_is_thin_keeps_its_upper_half_in_the_box():
+    # 200 dpi: a display numeral (hint 57 px high) whose two bowls meet at a thin waist, so its dense rows fall into
+    # two runs; the upper bowl lies inside the line's own hint and is no other line's core
+    grey = numpy.full((300, 300), 255, dtype=numpy.uint8)
+    grey[90:111, 110:140] = 0                                  # the upper bowl
+    grey[111:115, 124:128] = 0                                 # the waist
+    grey[115:147, 100:150] = 0                                 # the lower bowl, wider
+    ink = inkplacement.PageInk(grey, 200)
+
+    [[word]] = inkplacement.place(ink, [40, 40, 260, 260], [[{"text": "3", "hint": [100, 90, 150, 147]}]])
+
+    assert word["estimated"] is None
+    assert word["box"][1] <= 91 and word["box"][3] >= 146

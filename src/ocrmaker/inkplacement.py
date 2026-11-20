@@ -226,7 +226,8 @@ def _line_band(ink: PageInk, hint, area) -> tuple[int, int, int, int] | None:
 
     The row profile of the ink is taken over the hint's columns and ROW_REACH hint heights above and below it. The
     core is the run of dense rows sharing most with the hint; the line then reaches up and down to the first empty
-    row, or to the thinnest row before the next line's core. None when there is no ink at the hint."""
+    row, or to the thinnest row before the next line's core (dense rows mostly outside the hint). None when there is
+    no ink at the hint."""
     hx0, hy0, hx1, hy1 = hint
     height = ink.hint_height(hint)
     left, right = max(0, int(max(hx0, area[0]))), min(ink.width, math.ceil(min(hx1, area[2])))
@@ -246,10 +247,12 @@ def _line_band(ink: PageInk, hint, area) -> tuple[int, int, int, int] | None:
         return None
     core_top, core_bottom = best
 
-    # Another line's core: a run of dense rows high enough to be a line (ascenders flicker over the threshold).
+    # Another line's core: a run of dense rows high enough to be a line (ascenders flicker over the threshold) and
+    # lying mostly outside the hint (inside it, it is the upper half of a tall glyph whose middle is thin, as a 3).
     others = numpy.zeros(len(profile), dtype=bool)
     for start, end in inkgaps.ink_runs(strong):
-        if (start, end) != best and end - start >= MIN_CORE * height:
+        if ((start, end) != best and end - start >= MIN_CORE * height
+                and 2 * max(0, min(end, b) - max(start, a)) < end - start):
             others[start:end] = True
 
     def reach(start: int, step: int) -> int:
