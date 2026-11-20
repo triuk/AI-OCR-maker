@@ -90,6 +90,22 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-20 ai-reading-headings-2 (feature/ai-reading, issue #48, kept)
+Hypothesis: p1 "3." (outlined numeral) loses its upper half because `_line_band` takes the numeral's upper bowl
+(dense rows split from the lower ones at a thin waist, just over MIN_CORE) for another line's core; counting only
+runs mostly outside the line's own hint as other lines fixes it and nothing else.
+Trials: no new trial; replay (experiment `ai-reading-headings`, result `waist`): 1 box changed (p1 "3.", top 111.6
+-> 104.0 pt), geometry 54 -> 54, silent 74 -> 74, no fired background line changed. Second document (zpravodaj
+1998-11, the six stored terra high regions of experiment `ai-reading-doc2`, no reference): d7dcc5b -> 2d4e4cf -> fix
+changes 1 of 509 boxes, all in 2d4e4cf: p6-r12 "redakce:" now ends after "c"; the blurred "e:" in the shadow at the
+dark band's end is not in F4LP's ink, the old box held it only by joining the band's edge (PIECE_REACH 0.8 and no
+`_runs_on` both needed to bring it back).
+Decision: kept; the user accepted "3." and judged "redakce:" a little worse but acceptable. Review page
+`boxes-round2.html`.
+Next: the six doc2 regions hold backgrounds, no display type beside a logo or drawing, so the round-1 limits are
+shown harmless there, not shown to work; that needs an AI reading run over the whole second document (new terra high
+requests). Faint letters at a dark band's shadowed end (F4LP threshold); #49.
+
 ### 2026-11-20 ai-reading-headings (feature/ai-reading, issue #48, kept)
 Hypothesis: word boxes on display type go wrong in ink placement, not in the AI's hints (which lie within 1-2 pt of
 headings): foreign ink beyond the hint is joined (logo, emblem, drawing, next column), tall stems are erased as
@@ -100,8 +116,8 @@ crops; one ● on p6's dark band changed (tighter); the user accepted pp. 1, 2, 
 Decision: kept (PIECE_REACH 0.4, `_runs_on`, RULE_DOWN 4, LEAK 0.4, SIZE_STEP 2.0); each separation measured on
 this one document, SIZE_STEP on a single masthead. p5 "11) Účast 1. mužstva": the AI read "1." as "I." (user
 checked the print; a silent text error, not a box one, newly visible once the tangled group came apart).
-Next: p1 "3." (outlined numeral under the masthead) keeps a box too low at its top (unchanged by this round);
-check the limits on the second document; then #49 (headings from x_height, now per type size).
+Next: p1 "3." and the second document: round ai-reading-headings-2; then #49 (headings from x_height, now per type
+size).
 
 ### 2026-11-16 ai-reading-local (experiment, issue #33; nothing in the program changed; F4LP and the sonnet witness pass)
 Hypothesis: (1) F4's one background level per line leaves p1-r12's first letters (dark left edge of the grey
