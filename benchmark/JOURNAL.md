@@ -35,6 +35,10 @@ AI corrects the print's typos 1 / 3; AI confirms a wrong reading away from an ed
 noise 5 / 10; degenerate split boxes 6 / 4; p4 cut line ends 2 / 4. Layout regions (2026-11-11) changed order and
 geometry, not these text causes; their own losses are listed in that round's Next.
 
+18. AI reading (feature/ai-reading), before its merge: run it over the whole second document (zpravodaj 1998-11,
+    /home/gordon/Dokumenty/PDFtest/zpravodaj-1998-11-c06.pdf, codex terra high; new AI requests, only with the
+    user's yes) and judge its boxes (#48 limits) and article Markdown (#49 rule) by eye without tuning; then #50
+    (body size from digit-heavy lines). Step: ocr / layout.
 17. `damaged_edge` spots whose OCR text is right become unnecessary review items when the AI will not confirm
     them (sonnet 26, luna 3-6: p6 day numbers "9." "12."; haiku 2: p3 bullets). Ideas: tell reconstruction a
     damaged_edge spot is a clear reading kept in doubt only by its position; or skip the flag for short numbers
@@ -90,6 +94,22 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-11-20 ai-reading-false-headings (feature/ai-reading, issue #49, kept)
+Hypothesis: the AI-read article Markdown's false headings are lines whose ink core reaches cap height (capitals,
+digits, ascenders, bold on a short line); size cannot tell them from true caps headings (1.31-1.43 against 1.32),
+their structure can: they end a sentence with a full stop, continue body text in lower case, or run on into the
+paragraph under them (hyphen, first line). Step: layout.
+Trials: no new trial; the stored AI readings of 20261117T080235119006Z-96f291 replayed and rebuilt into article
+Markdown (experiment `ai-reading-headings`, `md_replay.py`, `proto.py`, labels by eye `labels.json`). Article
+headings (27 true): AI true 25 -> 25, false 13 -> 2, missing 2 -> 2; Local OCR (20261113T233247347943Z-5e57b4)
+true 16 -> 16, false 25 -> 16, missing 11 -> 11. #48's boxes had changed no heading. Score unchanged by design
+(kinds touch no box, text or text-layer order).
+Decision: kept (72a55fd); the user accepted it and stopped there: what is left would fit this one document (a bold
+signature, a bold caps closing line). A cap-height correction of the core made it worse (false 14). AI structure
+pass (#49 option 2): ~25-30k tokens per document, deferred. Review page `headings-49.html`.
+Next: page 6's body size from digit-heavy table rows (#50: running text becomes captions, 2 headings missed);
+evidence from the AI reading run over the second document before changing it.
+
 ### 2026-11-20 ai-reading-headings-2 (feature/ai-reading, issue #48, kept)
 Hypothesis: p1 "3." (outlined numeral) loses its upper half because `_line_band` takes the numeral's upper bowl
 (dense rows split from the lower ones at a thin waist, just over MIN_CORE) for another line's core; counting only
@@ -104,7 +124,7 @@ Decision: kept; the user accepted "3." and judged "redakce:" a little worse but 
 `boxes-round2.html`.
 Next: the six doc2 regions hold backgrounds, no display type beside a logo or drawing, so the round-1 limits are
 shown harmless there, not shown to work; that needs an AI reading run over the whole second document (new terra high
-requests). Faint letters at a dark band's shadowed end (F4LP threshold); #49.
+requests). Faint letters at a dark band's shadowed end (F4LP threshold).
 
 ### 2026-11-20 ai-reading-headings (feature/ai-reading, issue #48, kept)
 Hypothesis: word boxes on display type go wrong in ink placement, not in the AI's hints (which lie within 1-2 pt of
