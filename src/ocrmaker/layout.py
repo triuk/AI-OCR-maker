@@ -6,8 +6,11 @@ wide gaps into line pieces, the rows under a printed rule below a table's column
 grid-like rows of short pieces become tables, the remaining pieces are chained downwards into paragraphs (a
 short closing line stays with its paragraph even when Tesseract measures its letters larger), small stray
 artefacts (specks without letters or digits) join the nearest block, and each block gets a kind from its size
-(text sizes measured against the whole page's body text). Inside a region the blocks follow a recursive cut into
-columns and bands; the page's blocks follow the regions' order.
+(text sizes measured against the whole page's body text). A block is a heading only when every line of it is
+heading-sized and it does not read as running text (`_running_text`): a measured size alone is not enough, as an
+AI-read line's size is its ink core, which reaches cap height on a short line of capitals, digits or ascenders.
+Inside a region the blocks follow a recursive cut into columns and bands; the page's blocks follow the regions'
+order.
 
 The Layout result (`steps/layout/`) holds `layout.json`:
 
@@ -41,6 +44,7 @@ import re
 import statistics
 from collections.abc import Iterator
 
+from .articletext import ends_with_hyphen
 from .pages import apply_rect, display_matrix, display_size, invert, multiply, union, upright
 from .regions import region_degrees
 
@@ -60,8 +64,9 @@ SPLIT_GAP = 1.5          # a gap wider than this many line heights splits a line
 SIZE_GAP = 0.5           # ...and so does a narrower one, wider than this, where the text size changes
 CHAIN_GAP = 1.0          # pieces further apart vertically than this start a new block
 SIZE_RATIO = 1.2         # pieces whose sizes differ more than this never share a block
-HEADING_SIZE = 1.3       # a block at least this much larger than body text is a heading
+HEADING_SIZE = 1.3       # a block whose every line is at least this much larger than body text is a heading
 CAPTION_SIZE = 0.85      # a block at most this large is a caption
+FIRST_LINE_EDGE = 0.5    # a paragraph's first line ends within this many of its line heights of the paragraph's edge
 TABLE_WORDS = 4          # a table cell has at most this many words
 TABLE_ROWS = 3           # a table has at least this many rows of at least two aligned cells
 CLOSING_WIDTH = 0.5      # a closing line of a paragraph is at most this share of the line above wide
@@ -74,6 +79,11 @@ KEY_REACH = 4.0          # ...and another key lining up with it lies at most thi
 
 # A label opening a list item or a timetable row: a time, an item number or a bullet.
 LABEL = re.compile(r"\d{1,2}[.:]\d{2}|\d{1,2}[.)]|[-–•»·*]")
+# The last word of a sentence ending in a full stop: a word of letters (not an abbreviation like "a.s." with a
+# full stop inside, nor a number), perhaps closed by a bracket or quotes. Czech headings never end in one.
+SENTENCE_END = re.compile(r"[^.]*[^\W\d_]{2,}[)\]“”\"'»]*\.")
+# Closing punctuation: a line ending in it ends a sentence, not running on into the next line.
+CLOSING = re.compile(r"[.!?:]$")
 
 
 def page_file(index: int) -> str:
@@ -540,13 +550,56 @@ def _paragraphs(chain: list[_Piece]) -> list[list[_Piece]]:
 
 
 def _kinds(blocks: list[_Block], body: float) -> None:
+    """Each body block's kind from its size: a heading when every line of known size is heading-sized (a body-sized
+    line under a line measured larger is the end of a paragraph, not of a heading), a caption when it is small."""
     for block in blocks:
         if block.kind != "body" or block.size is None:
             continue
-        if block.size >= HEADING_SIZE * body and len(block.lines) <= 4:
+        smallest = min(line.size for line in block.lines if line.size is not None)
+        if smallest >= HEADING_SIZE * body and len(block.lines) <= 4:
             block.kind = "heading"
         elif block.size <= CAPTION_SIZE * body:
             block.kind = "caption"
+
+
+def _running_text(ordered: list[_Block], texts: dict[str, str]) -> None:
+    """Heading-sized blocks of one region (in its order) that read as lines of running text become body, in place:
+
+    - the block's last word ends a sentence with a full stop (SENTENCE_END), which a heading never does;
+    - it starts in lower case right under a body block, the end of that block's sentence;
+    - it runs on into the body block right under it: it ends in a line-end hyphen, or it is that block's first
+      line: the block starts in lower case, the heading-sized line does not end in closing punctuation and spans
+      the block's width, starting no further left (it may be indented) and ending within FIRST_LINE_EDGE line
+      heights of its right edge, as a justified line does. A full-width heading over a list hangs out to the left
+      of the list's text.
+
+    Neighbours count with the kinds they had before: a heading's lines split into blocks of their own (sizes
+    measured differently) stay headings when one of them goes."""
+    def initial(block: _Block) -> str:
+        return next((char for char in texts.get(block.lines[0].words[0]["id"], "") if char.isalpha()), "")
+
+    def line_height(block: _Block) -> float:
+        return (block.box[3] - block.box[1]) / len(block.lines)
+
+    def right_under(upper: _Block, lower: _Block) -> bool:
+        return (0 <= lower.box[1] - upper.box[3] <= line_height(upper)
+                and _overlap(upper.box[0], upper.box[2], lower.box[0], lower.box[2]) > 0)
+
+    kinds = [block.kind for block in ordered]
+    for position, block in enumerate(ordered):
+        if kinds[position] != "heading":
+            continue
+        last = texts.get(block.lines[-1].words[-1]["id"], "")
+        above = ordered[position - 1] if position and kinds[position - 1] == "body" else None
+        below = ordered[position + 1] if position + 1 < len(ordered) and kinds[position + 1] == "body" else None
+        continued = above is not None and right_under(above, block) and initial(block).islower()
+        runs_on = below is not None and right_under(block, below) and (
+            ends_with_hyphen(last)
+            or (initial(below).islower() and not CLOSING.search(last)
+                and block.box[0] >= below.box[0] - FIRST_LINE_EDGE * line_height(below)
+                and block.box[2] >= below.box[2] - FIRST_LINE_EDGE * line_height(below)))
+        if SENTENCE_END.fullmatch(last) or continued or runs_on:
+            block.kind = "body"
 
 
 def _geometric(blocks: list[_Block], columns: list[list[_Block]]) -> list[_Block]:
@@ -596,6 +649,7 @@ def _build_region(page: dict, recognised: dict, rules: list[list[float]], frame,
     _kinds(blocks, body)
     column_groups: list[list[_Block]] = []
     ordered = _geometric(blocks, column_groups)
+    _running_text(ordered, texts)
 
     # A block's column is the narrowest column region holding it; blocks outside every column (spanning
     # headings) get a region of their own band.

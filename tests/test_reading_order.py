@@ -12,7 +12,7 @@ from ocrmaker.steps import implementations
 from ocrmaker.store import ProjectStore
 from ocrmaker.words import page_file
 from ocrmaker.workflow import Workflow
-from pdfs import CZECH_COLUMNS, printed_text_pdf, printed_words
+from pdfs import CZECH_COLUMNS, czech_font_buffer, printed_text_pdf, printed_words
 
 
 def extracted_words(workflow, project, page: int = 0) -> list[str]:
@@ -117,6 +117,79 @@ def test_two_headings_side_by_side_in_different_sizes_are_blocks_of_their_own(tm
 
     texts = [text for _, text in block_texts(workflow, project)]
     assert "Karnevalové show 2000" in texts and "Povinné očkování psů" in texts
+
+
+# Lines printed larger than the text around them that are no headings, under a real heading: a paragraph's line
+# ending in a line-end hyphen, a sentence ending in a full stop, and a signature's second line in lower case right
+# under its first. An AI-read line measures so when capitals, digits or ascenders fill its ink core.
+RUNNING = [Print("title", (40, 40, 380, 62), "Oprava školní jídelny", 18),
+           Print("intro", (40, 70, 380, 130), "Během letních prázdnin proběhne oprava školní jídelny a kuchyně. "
+                 "Obědy se budou po celou dobu opravy vydávat v tělocvičně, kam je bude dovážet firma z Orlové. "
+                 "Rodiče, kteří o obědy pro své děti nestojí, je mohou odhlásit u vedoucí jídelny."),
+           Print("hyphen", (40, 136, 380, 156), "Rozhodli jsme se proto zno-", 16),
+           Print("rest", (40, 158, 380, 218), "vu zavést rozvoz obědů pro seniory, kteří o něj požádají na "
+                 "městském úřadě. Obědy budou rozváženy každý všední den mezi jedenáctou a dvanáctou hodinou, "
+                 "cena jednoho oběda zůstává stejná jako v loňském roce."),
+           Print("sentence", (40, 226, 380, 246), "Kontaktní osobou je paní Marie Novotná.", 16),
+           Print("name", (220, 256, 380, 270), "Jan Kovář"),
+           Print("function", (220, 266, 380, 286), "ředitel školy", 16),
+           Print("second", (40, 316, 380, 338), "Nové knihy v knihovně", 18),
+           Print("books", (40, 346, 380, 406), "Knihovna nakoupila nové knihy pro děti i dospělé čtenáře. Seznam "
+                 "nových knih visí na nástěnce u vchodu a najdete jej také na webových stránkách města. Knihovna "
+                 "je otevřena v pondělí a ve středu odpoledne.")]
+
+
+def test_lines_printed_larger_that_read_as_running_text_are_no_headings(tmp_path):
+    workflow, project = laid_out(tmp_path, RUNNING)
+
+    kinds = {text: kind for kind, text in block_texts(workflow, project)}
+    assert kinds["Oprava školní jídelny"] == kinds["Nové knihy v knihovně"] == "heading"
+    assert (kinds["Rozhodli jsme se proto zno-"], kinds["Kontaktní osobou je paní Marie Novotná."],
+            kinds["ředitel školy"]) == ("body", "body", "body")
+
+
+def first_line(text: str, size: float) -> float:
+    """The printed width of one line of text."""
+    return pymupdf.Font(fontbuffer=czech_font_buffer()).text_length(text, fontsize=size)
+
+
+# A paragraph whose indented first line is printed larger and runs on into the paragraph, against a heading of the
+# same width over a list indented under it: the heading hangs out to the left of the list's text.
+OPENING = "V letech 1997 a 1998 proběhla v areálu"
+LISTED = "Příspěvky pracovníkům rizikových pracovišť"
+FIRST_LINES = [Print("opening", (52, 40, 56 + first_line(OPENING, 16), 62), OPENING, 16),
+               Print("paragraph", (40, 63, 40 + first_line(OPENING, 16), 130), "tělocvičné jednoty Sokol největší "
+                     "investiční akce v dějinách jednoty, k budově byla přistavěna nová část."),
+               Print("listed", (40, 160, 44 + first_line(LISTED, 16), 182), LISTED, 16),
+               Print("list", (56, 184, 44 + first_line(LISTED, 16), 250), "úhrada rekondiční péče poskytované "
+                     "pracovníkům s vysokým rizikem vzniku nemoci z povolání a jiných poškození zdraví.")]
+
+
+def test_a_larger_first_line_of_a_paragraph_is_no_heading_but_a_heading_over_an_indented_list_is(tmp_path):
+    workflow, project = laid_out(tmp_path, FIRST_LINES)
+
+    kinds = {text: kind for kind, text in block_texts(workflow, project)}
+    assert kinds[OPENING] == "body"
+    assert kinds[LISTED] == "heading"
+
+
+# Two lines that chain into one block, the first a little larger than body text and the second clearly larger:
+# their median is heading-sized, the first line is not.
+MIXED = [Print("title", (40, 40, 380, 62), "Plán akcí na rok 2000", 18),
+         Print("body", (40, 70, 380, 110), "Tělovýchovná jednota připravila na letošní rok tyto akce pro členy i "
+               "veřejnost, na které vás srdečně zveme."),
+         Print("item", (40, 118, 380, 136), "Sraz žáků městské školy ročník 1954", 14),
+         Print("month", (40, 137, 380, 159), "září a říjen", 16.5),
+         Print("more", (40, 165, 380, 205), "Další akce budou oznámeny ve zpravodaji a na nástěnkách města, "
+               "jakmile budou známy termíny.")]
+
+
+def test_a_block_is_a_heading_only_when_every_line_of_it_is_heading_sized(tmp_path):
+    workflow, project = laid_out(tmp_path, MIXED)
+
+    kinds = {text: kind for kind, text in block_texts(workflow, project)}
+    assert kinds["Plán akcí na rok 2000"] == "heading"
+    assert kinds["Sraz žáků městské školy ročník 1954 září a říjen"] == "body"
 
 
 # A timetable and a bullet list: each label stands a wide gap before its text, which wraps under itself.
