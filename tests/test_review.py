@@ -29,6 +29,11 @@ def doubtful(request):
 @pytest.fixture
 def reviewed(tmp_path, language_provider):
     """A project run up to manual review, with two illegible markers left."""
+    return reviewed_project(tmp_path, language_provider)
+
+
+def reviewed_project(tmp_path, language_provider):
+    """(workflow, project) of the fixture `reviewed`, for test modules that share it."""
     language_provider.on("reconstruction", doubtful)
     workflow = Workflow(ProjectStore(tmp_path / "library"), steps={**implementations(), "ocr": PrintedOcr(DAMAGED)},
                         language=language_provider)

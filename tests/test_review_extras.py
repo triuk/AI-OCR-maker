@@ -10,13 +10,19 @@ from ocrmaker.store import ProjectStore
 from ocrmaker.workflow import Workflow
 from pdfs import CZECH_COLUMNS, printed_text_pdf, printed_words
 from test_reconstruction import PrintedOcr, spot_id
-from test_review import MARKER, exported_text, reviewed  # noqa: F401 (a fixture)
+from test_review import MARKER, exported_text, reviewed_project
 
 # A name printed three times: once read in part ("Zbrd"), once as an empty word box in the same phrase
 # ("kronikář _ a"), once read in part from its other end ("brdlík"). "čtvrtek" is an unrelated marker.
 NAMES = (CZECH_COLUMNS[0] + " Besedu vede kronikář Zbrdlík a starosta obce. Na fotografiích je kronikář Zbrdlík"
          " a jeho rodina. Pan Zbrdlík přinese také staré mapy. " + CZECH_COLUMNS[1])
 NAMES_PRINTED = printed_words(NAMES)
+
+
+@pytest.fixture
+def reviewed(tmp_path, language_provider):
+    """A project run up to manual review, with two illegible markers left (test_review)."""
+    return reviewed_project(tmp_path, language_provider)
 
 
 def occurrences(text: str) -> list[int]:

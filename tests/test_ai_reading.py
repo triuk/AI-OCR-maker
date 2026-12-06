@@ -60,10 +60,10 @@ class PrintedReading:
         shown = numpy.frombuffer(shown.samples, dtype=numpy.uint8).reshape(shown.height, shown.width)
         pages = read_pages(self.workflow.result(self.project_id, PREPARED_STEP))
         divided = self.workflow.result(self.project_id, "regions").read_json("regions.json")["pages"]
-        for page, regions in zip(pages, divided):
+        for page, page_regions in zip(pages, divided):
             raster = page["raster"]
             grey = inkgaps.load_grey(self.workflow.result(self.project_id, raster["step"]).path(raster["file"]))
-            for region in regions["regions"]:
+            for region in page_regions["regions"]:
                 crop = aireading.region_crop(grey, raster, region)
                 if crop.pixels.shape == shown.shape and numpy.array_equal(crop.pixels, shown):
                     return region, crop.to_source

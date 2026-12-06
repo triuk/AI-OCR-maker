@@ -45,4 +45,26 @@ fi
 UV_PYTHON_DOWNLOADS=automatic "$ocrmaker_uv" sync --locked
 .venv/bin/python -m ocrmaker.tessdata
 .venv/bin/python -m ocrmaker.hunspell
+
+# In a git checkout, a pre-commit hook runs scripts/check.sh of the worktree being committed.
+# The hooks directory is shared by all worktrees; a hook that is not ours stays untouched.
+if ocrmaker_hooks="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks"; then
+  ocrmaker_hook="$ocrmaker_hooks/pre-commit"
+  ocrmaker_hook_marker="# AI-OCR-maker pre-commit hook"
+  if [[ ! -e $ocrmaker_hook ]] || grep -qF "$ocrmaker_hook_marker" "$ocrmaker_hook"; then
+    mkdir -p "$ocrmaker_hooks"
+    cat > "$ocrmaker_hook" <<EOF
+#!/usr/bin/env bash
+$ocrmaker_hook_marker, installed by ./setup.sh: the static checks of scripts/check.sh.
+set -euo pipefail
+ocrmaker_check="\$(git rev-parse --show-toplevel)/scripts/check.sh"
+if [[ -x \$ocrmaker_check ]]; then
+  exec "\$ocrmaker_check"
+fi
+EOF
+    chmod +x "$ocrmaker_hook"
+  else
+    echo "Vlastní pre-commit hook ponechávám; kontroly spustíte pomocí scripts/check.sh" >&2
+  fi
+fi
 echo "Připraveno. Aplikaci spustíte pomocí ./start.sh"

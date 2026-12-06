@@ -365,7 +365,7 @@ class Ink:
         numpy.minimum.at(x0, lab, xs); numpy.minimum.at(y0, lab, ys)
         numpy.maximum.at(x1, lab, xs + 1); numpy.maximum.at(y1, lab, ys + 1)
         edge = 2
-        border, inch = BORDER * self.dpi, self.dpi
+        border = BORDER * self.dpi
         self.blobs = []
         kind_of = numpy.zeros(count + 1, dtype=numpy.int8)  # 0 none, 1 counted ink
         for k in range(1, count + 1):
@@ -591,7 +591,6 @@ def snap(page: Page, answer: dict) -> dict:
     ink, th = page.ink, page.th
     # fragments (a broken-off piece of a letter, a dot) neither pull nor push an edge
     blobs = [b for b in ink.blobs if b["kind"] in ("text", "picture") and b["pixels"] >= MIN_BLOB * ink.th ** 2]
-    index = {b["id"]: k for k, b in enumerate(blobs)}
     labels = ink.labels
     h, w = labels.shape
     share = numpy.zeros((len(blobs), len(regions)))

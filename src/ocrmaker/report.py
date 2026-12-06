@@ -166,7 +166,7 @@ def summarize(report: dict, sections: dict[str, ReportSection]) -> str:
              f"- Source: {project['source']['file_name']}, {project['source']['pages']} pages, "
              f"language {settings.get('language')}",
              f"- Run {run['id']} ({run['operation']}): {run['started']} to {run['finished']}, {run['duration']} s",
-             f"- Steps run: " + (", ".join(f"{step['step']} {step['outcome']}" for step in run["steps"]) or "none"),
+             "- Steps run: " + (", ".join(f"{step['step']} {step['outcome']}" for step in run["steps"]) or "none"),
              "", "## Steps", "", "| Step | State | Duration (s) | Run | Message |", "|---|---|---|---|---|"]
     for entry in report["steps"]:
         which = "this run" if entry["run_id"] == run["id"] else entry["run_id"]
