@@ -322,12 +322,19 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 4
 .review-marker { fill: #c92a2a33; stroke: #c92a2a; stroke-width: 2; }
 .review-manual { fill: #7048e826; stroke: #7048e8; stroke-width: 1.8; }
 .review-selected { stroke: #087f8c; stroke-width: 3; fill: #087f8c22; }
+.review-deleted { fill: #86868614; stroke: #868686; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.review-delete { cursor: pointer; }
+.review-delete circle { fill: #c92a2a; stroke: #fff; stroke-width: 1.5; }
+.review-delete path { stroke: #fff; stroke-width: 2; stroke-linecap: round; }
+.review-delete:hover circle { fill: #a51d1d; }
+.rw del { color: #868686; }
 .review-current { fill: none; stroke: #f59f00; stroke-width: 4; pointer-events: none; }
 .legend-item i.review-marker { border-color: #c92a2a; background: #c92a2a33; }
 .review-doubtful { fill: #f59f0022; stroke: #e67700; stroke-width: 1.8; stroke-dasharray: 3 2; }
 .legend-item i.review-doubtful { border-color: #e67700; background: #f59f0022; border-style: dashed; }
 .queue-chip.doubtful { border-color: #e6770066; }
 .legend-item i.review-manual { border-color: #7048e8; background: #7048e826; }
+.legend-item i.review-deleted { border-color: #868686; border-style: dashed; background: #86868614; }
 /* Manual review extras: region notes, suggestions, the reconstruction filter. */
 .review-note { fill: #f59f0012; stroke: #e67700; stroke-width: 2.5; stroke-dasharray: 8 5; pointer-events: stroke; cursor: pointer; }
 .review-note.selected { stroke-width: 4; fill: #f59f0026; }

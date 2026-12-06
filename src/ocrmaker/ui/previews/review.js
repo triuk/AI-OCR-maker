@@ -1,13 +1,14 @@
 "use strict";
 // Manual review: the scan with a switchable overlay (layout, reading order, confidence) on one side; the
 // queue of illegible markers (then the doubtful readings kept as read) and the page's text on the other. Any word can be clicked, on the scan or in
-// the text, and corrected. A manual correction is saved at once and applied at export; it never runs a step
-// (ADR 0004). The queue: type the text and press Ctrl+Enter to save it and move on to the next marker; it
+// the text, and corrected, or deleted with the × on its box when it is no text (part of a picture read as
+// letters); a deleted word keeps a dashed box that puts it back. A manual correction is saved at once and applied
+// at export; it never runs a step (ADR 0004). The queue: type the text and press Ctrl+Enter to save it and move on to the next marker; it
 // can optionally continue through the accepted reconstructions for a spot check. A resolved marker's text is
 // offered as a one-click suggestion for the markers that match it (propagation). The Poznámky tab lists
 // region notes, dragged on the scan in note mode.
 (function () {
-  const {pageViewer, box, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, svg, api, apiUrl, esc, plural, toast} = window.ocrmaker;
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
   // Which step's overlay each mode draws.
   const MODE_STEPS = {layout: "layout", order: "order", confidence: "ocr"};
@@ -25,6 +26,7 @@
   };
   const WORD_LEGEND = [{get label() { return window.ocrmaker.marker; }, cls: "review-marker"},
                        {label: "pochybné čtení", cls: "review-doubtful"}, {label: "ruční oprava", cls: "review-manual"},
+                       {label: "smazáno", cls: "review-deleted"},
                        {label: "poznámka", cls: "review-note"}];
   const MATCHES = {reading: "podobné částečné čtení", context: "stejný kontext"};
   // Why an item of an AI reading was flagged (its problem detection signals).
@@ -129,13 +131,32 @@
         }
       }
     }
+    // The × at the top right corner of the selected word's box: deletes the word (it is no text).
+    function deleteButton(layer, bbox, target) {
+      const [x0, y0, x1, y1] = bbox;
+      const r = Math.max(3, Math.min(9, (y1 - y0) * 0.45));
+      const g = svg("g", {class: "review-delete", "data-select": `delete:${target}`,
+                          "data-tip": "Smazat slovo: tady žádný text není (např. část obrázku)"}, layer);
+      svg("circle", {cx: x1, cy: y0, r}, g);
+      const d = r * 0.45;
+      svg("path", {d: `M${x1 - d} ${y0 - d}L${x1 + d} ${y0 + d}M${x1 + d} ${y0 - d}L${x1 - d} ${y0 + d}`}, g);
+    }
     function draw(layer, overlay, page) {
       drawMode(layer, overlay.mode, overlay.view);
+      const selected = state.selected && state.selected.page === page.index ? state.selected.target : null;
+      const chosen = [];
       for (const word of pageWords(overlay.view)) {
-        const cls = ["review-word", word.origin === "marker" ? "review-marker" : "", word.origin === "doubtful" ? "review-doubtful" : "", word.origin === "manual" ? "review-manual" : "",
-                     state.selected && state.selected.page === page.index && state.selected.target === word.target ? "review-selected" : ""];
-        box(word.bbox, {class: cls.join(" "), "data-select": word.target,
-                        "data-tip": `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`}, layer);
+        const cls = ["review-word", word.origin === "marker" ? "review-marker" : "", word.origin === "doubtful" ? "review-doubtful" : "",
+                     word.deleted ? "review-deleted" : word.origin === "manual" ? "review-manual" : "",
+                     selected === word.target ? "review-selected" : ""];
+        const tip = word.deleted ? `Smazáno ručně (původně ${quoted(word.previous)})\nKlepnutím vrátíte nebo opravíte`
+          : `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`;
+        box(word.bbox, {class: cls.join(" "), "data-select": word.target, "data-tip": tip}, layer);
+        if (selected === word.target && !word.deleted) chosen.push(word.bbox);
+      }
+      if (chosen.length) {
+        deleteButton(layer, [Math.min(...chosen.map(b => b[0])), Math.min(...chosen.map(b => b[1])),
+                             Math.max(...chosen.map(b => b[2])), Math.max(...chosen.map(b => b[3]))], selected);
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
@@ -152,8 +173,16 @@
       if (state.tab === "notes") renderNotes(view);
       return {view, mode: overlay};
     }
+    async function remove(page, target) {
+      try {
+        await save(page, target, "", "word");
+        state.selected = null;
+        await state.viewer.redraw();
+      } catch (error) { toast(error.message); }
+    }
     async function select(element, page) {
       const target = element.getAttribute("data-select");
+      if (target.startsWith("delete:")) return remove(page.index, target.slice("delete:".length));
       if (!target.startsWith("note:")) return openWord(page.index, target);
       const note = (await pageView(page.index)).notes.find(item => `note:${item.id}` === target);
       if (note) openNote({...note});
@@ -291,18 +320,20 @@
       const words = pageWords(view);
       const group = selected ? words.filter(word => word.target === selected.target) : [];
       const correction = selected && correctionOf(view.index, selected.target);
+      const deleted = group.some(word => word.deleted);
       const editor = selected ? `<div class="word-editor">
-          <div class="facts">Oprava slova · ${esc(ORIGINS[group[0] ? group[0].origin : "ocr"] || "")}${correction ? ` · původně ${esc(quoted(correction.previous))}` : ""}</div>
+          <div class="facts">${deleted ? "Smazané slovo" : "Oprava slova"} · ${esc(ORIGINS[group[0] ? group[0].origin : "ocr"] || "")}${correction ? ` · původně ${esc(quoted(correction.previous))}` : ""}</div>
           <input class="word-input" value="${esc(group.map(word => word.text).filter(Boolean).join(" "))}" spellcheck="false" autocomplete="off">
           <div class="queue-actions">
             <button type="button" data-cancel>Zrušit</button>
-            ${correction ? `<button type="button" data-revert>Vrátit opravu</button>` : ""}
+            ${correction ? `<button type="button" data-revert>${deleted ? "Vrátit slovo" : "Vrátit opravu"}</button>` : ""}
+            ${deleted ? "" : `<button type="button" data-delete title="Tady žádný text není (např. část obrázku)">Smazat slovo</button>`}
             <button type="button" class="primary push-left" data-save>Uložit <kbd>Ctrl+Enter</kbd></button>
           </div></div>` : `<p class="hint">Klepněte na slovo, které chcete opravit.</p>`;
       const text = view.articles.map(article => `<article class="review-article">${article.blocks.map(block =>
         `<p class="review-block review-${esc(block.kind)}">${block.lines.map(line => line.map(word =>
           `<span class="rw rw-${esc(word.origin)} ${selected && word.target === selected.target ? "selected" : ""}" data-target="${esc(word.target)}"
-             title="${esc(ORIGINS[word.origin] || word.origin)}${trust(word.confidence)}">${esc(word.text || "□")}</span>`).join(" ")).join(" ")}</p>`).join("")}</article>`).join("");
+             title="${esc(word.deleted ? "smazáno ručně" : ORIGINS[word.origin] || word.origin)}${trust(word.confidence)}">${word.deleted ? `<del>${esc(word.previous || "□")}</del>` : esc(word.text || "□")}</span>`).join(" ")).join(" ")}</p>`).join("")}</article>`).join("");
       panel.innerHTML = `${editor}<div class="review-text">${text || `<p class="placeholder">Stránka nemá žádný text.</p>`}</div>`;
       panel.querySelectorAll("[data-target]").forEach(span => span.onclick = () => openWord(view.index, span.dataset.target));
       if (!selected) return;
@@ -318,6 +349,8 @@
         if (event.key === "Escape") { state.selected = null; state.viewer.redraw(); }
       });
       panel.querySelector("[data-save]").onclick = store;
+      const erase = panel.querySelector("[data-delete]");
+      if (erase) erase.onclick = () => remove(view.index, selected.target);
       panel.querySelector("[data-cancel]").onclick = () => { state.selected = null; state.viewer.redraw(); };
       const undo = panel.querySelector("[data-revert]");
       if (undo) undo.onclick = async () => {

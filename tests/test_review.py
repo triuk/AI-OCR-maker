@@ -120,6 +120,27 @@ def test_corrections_appear_in_the_next_export_of_both_outputs(reviewed):
     assert f"s místním {MARKER} o historii" in markdown
 
 
+def test_a_deleted_word_is_not_exported_and_stays_in_the_page_view_to_be_put_back(reviewed):
+    workflow, project = reviewed
+    words = lambda: [word for line in workflow.review_page(project["id"], 0)["articles"][0]["blocks"][0]["lines"]
+                     for word in line]
+    clean = next(word for word in words() if word["text"] == "Knihovna")
+
+    stored = workflow.correct(project["id"], 0, clean["target"], "")
+
+    [shown] = [word for word in words() if word["target"] == clean["target"]]
+    assert (shown["text"], shown["deleted"], shown["previous"]) == ("", True, "Knihovna")
+    assert shown["bbox"] == clean["bbox"]
+    workflow.export(project["id"])
+    exported, markdown = exported_text(workflow, project)
+    expected = [text for text, _ in PRINTED]
+    del expected[word_index("Knihovna")]
+    assert " ".join(exported) == " ".join(expected).replace("čtvrtek", MARKER).replace("kronikářem", MARKER)
+    assert "Knihovna" not in markdown
+    workflow.revert_correction(project["id"], stored["id"])
+    assert [word["text"] for word in words() if word["target"] == clean["target"]] == ["Knihovna"]
+
+
 def test_export_with_remaining_markers_succeeds_and_the_report_lists_markers_and_corrections(reviewed):
     workflow, project = reviewed
     item = workflow.review_queue(project["id"])["items"][0]

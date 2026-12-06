@@ -40,7 +40,9 @@ Accepting a suggestion stores an ordinary text correction with source "suggestio
 Page view (`page_view`): a page's text in reading order, every written word with the OCR word id a
 correction of it takes (`target`) and where its text comes from (`origin`: "ocr" (Local OCR), "ai_reading"
 (an AI reading), "ai" (AI reconstruction), "publisher", "web", "marker", "doubtful" or "manual"), plus the
-page's region notes (`notes`, as stored in ocrmaker.corrections).
+page's region notes (`notes`, as stored in ocrmaker.corrections). A group the person deleted (a correction to "",
+for ink that is no text, such as part of a picture) writes no word but stays in its place as one word with text
+"", "deleted": true, "previous" (what the automatic steps wrote) and the group's box, so it can be put back.
 """
 from __future__ import annotations
 
@@ -258,6 +260,11 @@ def page_view(ctx, index: int, corrections: list[dict]) -> dict:
             shown += [{"id": word["id"], "target": target, "text": word["text"], "bbox": word["bbox"],
                        "origin": page.origin(word_id), "confidence": confidence}
                       for word in page.words.get(word_id, [])]
+            deleted = page.correction_of.get(word_id)
+            if deleted and not deleted["text"] and word_id == deleted["ids"][0]:
+                shown.append({"id": word_id, "target": target, "text": "", "deleted": True,
+                              "previous": deleted["previous"], "origin": "manual", "confidence": None,
+                              "bbox": page.box([i for i in deleted["ids"] if i in page.ocr])})
         return shown
 
     return {"index": index, "notes": layer.notes(corrections, index), "articles": [
