@@ -26,6 +26,18 @@ gave luna 105 and 134); haiku's review and unnecessary swing by ~40 / ~13. One b
 judge a change on the spots it touches (findings whose ids carry the new signal or lie in the changed spots
 files) and, when the total moves against them, rerun main as well as the change. Trials may run in parallel.
 
+## Next round (set by the user)
+
+Issue #51, the structure pass, in a new session: first decide with the user its model (proposal: codex gpt-6.1-terra
+medium; numbers in #51 and round ai-reading-doc2-full) and where it runs (proposal: in `order` after the cross-page
+links, or its own step before Export), then write ADR 0008. Branch `feat/structure-pass` from main. Implement it
+generically (prompt and schema as `structure.py` of experiment `ai-reading-doc2-full`, words never change), seam
+tests through ScriptedProvider. Measure without tuning: doc1 headings against the labels (prototype terra 26 / 5 / 1,
+haiku and luna 26 / 2 / 1; goal >= 26 true, <= 2 false) and doc2 by eye on a compare page like
+`compare-models-doc2.html` (no worse than the prototype's terra column); benchmark score unchanged. New AI requests
+(12 per measurement: 6 pages of each document) only with the user's yes. Tables without rules (#23, idea 21) stay
+out of this round.
+
 ## Open ideas
 
 Silent errors by cause, last diagnosis 2026-11-02 (edge-remnants baselines, findings haiku 41 / luna 86, blocks
@@ -35,10 +47,23 @@ AI corrects the print's typos 1 / 3; AI confirms a wrong reading away from an ed
 noise 5 / 10; degenerate split boxes 6 / 4; p4 cut line ends 2 / 4. Layout regions (2026-11-11) changed order and
 geometry, not these text causes; their own losses are listed in that round's Next.
 
-18. AI reading (feature/ai-reading), before its merge: run it over the whole second document (zpravodaj 1998-11,
-    /home/gordon/Dokumenty/PDFtest/zpravodaj-1998-11-c06.pdf, codex terra high; new AI requests, only with the
-    user's yes) and judge its boxes (#48 limits) and article Markdown (#49 rule) by eye without tuning; then #50
-    (body size from digit-heavy lines). Step: ocr / layout.
+22. The user's idea (2026-12-06): once the structure pass (#51) is in, the user runs about four newsletters through
+    the program from start to finish, correcting by hand whatever is wrong; then diff the exported results against
+    the uncorrected ones (manual corrections, layout edits, reviewed spots) and pick the next optimisations from what
+    the user actually had to change. Needs: a way to list a project's manual changes (corrections.json, layout
+    review, review service decisions). Step: all.
+21. Tables without rules (#23): on both documents the worst structure errors come from unruled tables (dates and
+    names, a budget with dotted leaders, a programme): their rows become headings, captions or paragraphs. Idea:
+    the structure pass (#51) also marks blocks that form one table; rows and cells from the words' geometry.
+    Step: layout / order.
+20. AI reading on doc2 (round ai-reading-doc2-full): three lines with word boxes dealt one place off (a gap inside
+    "přetr vává", two words in one ink piece in the binding shadow, and an AI text error "přehrávky" for the printed
+    "předehrávky", not inferred, Local OCR right at 97), and KULTURNÍ STŘEDISKO on a grey screen measured x-height
+    4.32 (boxes tight, size wrong). Ideas: deal words to ink pieces by width per letter, not by count; Local OCR as
+    a witness where it is confident (round ai-reading-local). Step: ocr (inkplacement, aireading).
+19. Article structure by an AI pass (#51, the user's choice 2026-12-06; covers #49 option 2 and #50): one request
+    per page (page image + blocks) returns each block's kind and paragraph joins. See round ai-reading-doc2-full;
+    next round set below. Step: layout / order.
 17. `damaged_edge` spots whose OCR text is right become unnecessary review items when the AI will not confirm
     them (sonnet 26, luna 3-6: p6 day numbers "9." "12."; haiku 2: p3 bullets). Ideas: tell reconstruction a
     damaged_edge spot is a clear reading kept in doubt only by its position; or skip the flag for short numbers
@@ -93,6 +118,22 @@ Trials: before -> after per configuration, with trial ids.
 Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
+
+### 2026-12-05 ai-reading-doc2-full (feature/ai-reading -> main; experiment, nothing in the program changed)
+Hypothesis: AI reading holds over the whole second document (zpravodaj 1998-11, no reference, by eye): boxes (#48
+limits) and the article Markdown (#49 rule); then #50.
+Trials: no benchmark trial. Whole Workflow with ai_reading, settings as trial 96f291 (project 6f2cf651…, experiment
+`ai-reading-doc2-full`, `run.py`): reading terra high 45 requests (no retry), 665 k tokens, 828 s; 6,714 words
+(Local OCR 6,754), 263 inferred, 0 estimated; with haiku layout, order, reconstruct, lookup 70 requests, 1.09 M.
+Boxes: masthead, dark bands, grey screens and binding shadow good, drawings and emblems unboxed; 3 lines dealt one
+place off (idea 20). Markdown: 11 false and 1 missing headings, 25 article blocks as captions (p6: tables in a
+larger type set the body; not digit lines, without them 6.48 against 4.68-5.04).
+Variants (`variants.py`, `structure.py`, side-by-side `compare*.html`): B, the local #50 rule (body from running-text
+lines on table-dominated pages, a label block no heading): doc1 25/2/2 -> 26/2/1, doc2 captions 25 -> 8, +2 false.
+C, an AI pass per page (kinds and paragraph joins; haiku high / terra medium / luna xhigh, 84-114 k tokens per
+document): doc2 false 11 -> 1 / 0 / 2, missing 1 -> 0, captions 25 -> 4 / 0 / 0; doc1 26 true each, false 2 / 5 / 2.
+Decision: the user chose C (#51) and merged feature/ai-reading into main (AI reading as is; tests passed).
+Next: #51 (set above); then idea 22, the user's four newsletters end to end.
 
 ### 2026-11-20 ai-reading-false-headings (feature/ai-reading, issue #49, kept)
 Hypothesis: the AI-read article Markdown's false headings are lines whose ink core reaches cap height (capitals,
