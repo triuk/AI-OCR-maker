@@ -38,12 +38,14 @@ Each module's docstring is the authority for its format and rules; this list say
   project's `"layout"` is "waiting" (setting `layout_auto_approve` skips the stop). The person's edits:
   `layout_review.py`, editor `ui/previews/regions.js`.
 - Recognised words: `words.py`, read per region by `steps/ocr_step.py` (label Čtení textu; empty word boxes
-  `inkgaps.py`). AI reading (ADR 0007, setting `ai_reading`): `aireading.py` (fixed model, prompt, crops), word
-  boxes from the ink `inkplacement.py`. Blocks
-  inside regions: `layout.py`. Articles and cross-page links: `reading_order.py`.
+  `inkgaps.py`). AI reading (ADR 0007, setting `ai_reading`): `aireading.py` (fixed model, prompt, crops), word boxes
+  from the ink `inkplacement.py`. Blocks inside regions: `layout.py`. Articles and cross-page links:
+  `reading_order.py`. Article structure (ADR 0008): `structure.py`, applied in step `order`; export and the Bloky
+  preview read a block's kind and join through `structure.structured_block`.
 - Problem spots: `steps/problems_step.py`, `problems.py`, AI read-through `readthrough.py`, dictionaries
-  `hunspell.py`. AI reconstruction: `reconstruction.py`; Web lookup: `lookup.py`; both applied by
-  `transcription.py`. Manual corrections: `corrections.py`, review service `review.py`.
+  `hunspell.py`. AI reconstruction: `reconstruction.py`; Web lookup: `lookup.py`; both applied by `transcription.py`.
+  Manual corrections: `corrections.py`, review service `review.py`; deleting a word box in manual review corrects its
+  group to "" (shown struck through, restorable; editor `ui/previews/review.js`).
 - Export: OCR PDF `textlayer.py`, verified by `verify.py`; article Markdown `articletext.py`. Every word's text
   comes from `ExportStep.exported_words`, the one place where reconstructions and corrections apply.
 - AI requests: `ctx.language.ask(...)` (`language.py`; CLIs on PATH or `OCRMAKER_CLAUDE` / `OCRMAKER_CODEX`).
