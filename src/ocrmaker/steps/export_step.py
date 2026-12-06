@@ -29,6 +29,7 @@ from .. import articletext, corrections, hunspell, textlayer, transcription, ver
 from ..layout import LAYOUT_STEP, read_layout_page
 from ..pages import PREPARED_STEP, read_pages
 from ..reading_order import ORDER_FILE, ORDER_STEP
+from ..structure import structured_block
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..transcription import expand
 from ..words import OCR_STEP, read_page
@@ -67,7 +68,8 @@ def reading_order(ctx) -> tuple[dict[int, dict], list[dict]]:
 
 def reading_articles(ctx, recognised: dict, order_pages: dict[int, dict]) -> list[dict]:
     """A page's articles in reading order, as OCR word ids: [{"id", "kind", "continues", "blocks": [{"id",
-    "kind", "lines": [[word id, ...], ...]}]}].
+    "kind", "lines": [[word id, ...], ...], "label" and "joined" (optional)}]}], block kinds and joins as the
+    page's article structure gives them (`ocrmaker.structure.structured_block`).
 
     Without a reading order the page is one article of one block holding Tesseract's lines. Words no block
     holds (there should be none) are not lost: they end the page as one more article of one line.
@@ -79,9 +81,11 @@ def reading_articles(ctx, recognised: dict, order_pages: dict[int, dict]) -> lis
              "lines": [[word["id"] for word in line["words"]] for line in recognised["lines"]]}]}]
     layout = read_layout_page(ctx.result(LAYOUT_STEP), index) or {"blocks": []}
     blocks = {block["id"]: block for block in layout["blocks"]}
-    articles = [{**article, "blocks": [{"id": block, "kind": blocks[block]["kind"], "lines": blocks[block]["lines"],
-                                        **({"label": True} if blocks[block].get("label") else {})}
-                                       for block in article["blocks"]]} for article in order_pages[index]["articles"]]
+    structure = order_pages[index].get("structure")
+    articles = [{**article, "blocks": [structured_block(
+        {"id": block, "kind": blocks[block]["kind"], "lines": blocks[block]["lines"],
+         **({"label": True} if blocks[block].get("label") else {})}, structure)
+        for block in article["blocks"]]} for article in order_pages[index]["articles"]]
     placed = {word for block in layout["blocks"] for line in block["lines"] for word in line}
     rest = [word["id"] for line in recognised["lines"] for word in line["words"] if word["id"] not in placed]
     if rest:

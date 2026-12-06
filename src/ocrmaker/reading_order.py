@@ -19,10 +19,12 @@ The Reading order result (`steps/order/`) holds `order.json`:
             "id": "p1-a1",                    # unique in the project, numbered in reading order per page
             "kind": "article",                # "article", "header", "footer" or "ad"
             "blocks": ["p1-b3", "p1-b4"],     # layout block ids in reading order
-            "continues": null}]}],            # the previous page's article id this one continues, or null
+            "continues": null}],              # the previous page's article id this one continues, or null
+        "structure": {...} | null}],          # block kinds and paragraph joins (ADR 0008, ocrmaker.structure)
      "links": [{"from": "p1-a3", "to": "p2-a1"}]}   # articles continued across pages, in page order
 
-Block kinds (body, heading, caption, header, footer, table) come from the Layout result.
+Block kinds (body, heading, caption, header, footer, table) come from the Layout result, as a page's "structure"
+changes them (`ocrmaker.structure.structured_block`).
 """
 from __future__ import annotations
 

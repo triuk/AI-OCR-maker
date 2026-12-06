@@ -219,9 +219,11 @@ WHOLE_PAGE = {"parts": [{"kind": "article", "title": "", "regions": [{"box": [0,
 
 def default_provider() -> ScriptedProvider:
     """The scripted AI of the language_provider fixture: Layout as one region over the whole page, Reading order
-    linking no article across pages, the read-through naming no word, AI reconstruction confirming every problem
-    spot's own reading (empty word boxes stay unanswered), and Web lookup settling nothing."""
+    linking no article across pages and leaving the article structure as Layout found it, the read-through naming
+    no word, AI reconstruction confirming every problem spot's own reading (empty word boxes stay unanswered), and
+    Web lookup settling nothing."""
     return (ScriptedProvider().on("layout_regions", WHOLE_PAGE).on("continuations", {"links": []})
+            .on("structure", {"blocks": []})
             .on("readthrough", {"words": []}).on("reconstruction", answer_spots()).on("lookup", {"lookups": []}))
 
 

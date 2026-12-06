@@ -45,10 +45,11 @@ Rules:
 - Articles start with `<!-- article id=… -->`, ads with `<!-- ad id=… -->`. Headings are `##` (the first
   heading of an article) or `###`. Captions and tables are preceded by `<!-- caption -->` / `<!-- table -->`;
   a table writes one row per line with cells (found from wide word gaps) separated by " | ".
-- Paragraphs are layout blocks. Two body blocks in a row of one article (across a column or page) form one
-  paragraph when the first ends with a hyphen or without closing punctuation and the next starts in lower case;
-  never when the next opens with a label, and right below each other in one column only when the first's last
-  line was full (`_continues`).
+- Paragraphs are layout blocks. A block marked "joined" (the article structure, ADR 0008) continues the
+  paragraph, heading or caption of the block before it. Otherwise two body blocks in a row of one article
+  (across a column or page) form one paragraph when the first ends with a hyphen or without closing punctuation
+  and the next starts in lower case; never when the next opens with a label, and right below each other in one
+  column only when the first's last line was full (`_continues`).
 - Line-end hyphenation is removed and genuine hyphens are kept (`join_hyphenated`, decided by the document's
   own words and the dictionary, no AI; unclear cases default to removal); the text layer of the OCR PDF
   keeps the hyphenation as printed.
@@ -312,8 +313,9 @@ def render(source_name: str, pages: list[dict], links: list[dict], known: Dictio
     """The article text Markdown and its statistics.
 
     pages: in PDF order, each {"index", "articles": [{"id", "kind", "continues", "blocks": [{"id", "kind",
-    "lines": [[{"text", "bbox"}]], "label" (optional)}]}]}, articles in reading order (kinds as in
-    ocrmaker.reading_order, block kinds and "label" as in ocrmaker.layout). links: [{"from", "to"}] articles continued on the next page.
+    "lines": [[{"text", "bbox"}]], "label" and "joined" (optional)}]}]}, articles in reading order (kinds as in
+    ocrmaker.reading_order, block kinds and "label" as in ocrmaker.layout, "joined" as in ocrmaker.structure).
+    links: [{"from", "to"}] articles continued on the next page.
     known: the dictionary that decides unclear line-end hyphens, or None.
     """
     # An empty word box (text unknown, ocrmaker.inkgaps) has no text to write until it is reconstructed.
@@ -417,14 +419,16 @@ def render(source_name: str, pages: list[dict], links: list[dict], known: Dictio
                 index += 1
                 continue
             run = [(position, block)]
-            if kind in PARAGRAPH_KINDS:
-                while index + len(run) < len(blocks) and blocks[index + len(run)][1]["kind"] in PARAGRAPH_KINDS:
-                    (above_page, above), (below_page, below) = run[-1], blocks[index + len(run)]
+            while index + len(run) < len(blocks):
+                (above_page, above), (below_page, below) = run[-1], blocks[index + len(run)]
+                if not (below.get("joined") and below["kind"] == kind):
+                    if kind not in PARAGRAPH_KINDS or below["kind"] not in PARAGRAPH_KINDS:
+                        break
                     column = [other for page, other in blocks if page == above_page and other["kind"] in PARAGRAPH_KINDS]
                     right = _column_right(above, below, column) if below_page == above_page else None
                     if not _continues(above, below, right):
                         break
-                    run.append(blocks[index + len(run)])
+                run.append(blocks[index + len(run)])
             index += len(run)
             lines = text_of(hyphens.run(words_of(run)))
             if not lines:
