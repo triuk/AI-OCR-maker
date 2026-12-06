@@ -16,8 +16,9 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 - Setup (no sudo, idempotent, caches shared between checkouts): `./setup.sh`. Start: `./start.sh` (`--server`,
   `--data-dir DIR`, `--port N`).
-- Tests: `.venv/bin/python -m pytest -q`; the full suite takes about 17 minutes, so run it in the background. Slow
-  smoke test on a real scan: `OCRMAKER_SMOKE_PDF=/path/scan.pdf .venv/bin/python -m pytest -q -m slow -s`.
+- Tests: `.venv/bin/python -m pytest -q`; pytest-xdist runs the test files in parallel (`-n auto --dist loadfile` in
+  `pyproject.toml`) and the full suite takes about 7 minutes on 12 cores, so run it in the background. Slow smoke test
+  on a real scan: `OCRMAKER_SMOKE_PDF=/path/scan.pdf .venv/bin/python -m pytest -q -n 0 -m slow -s`.
 - Dependencies are pinned in `uv.lock`, Python in `.python-version`; after editing `pyproject.toml` run
   `~/.local/share/ai-ocr-maker/tools/uv-<version>/uv lock`, then `./setup.sh`.
 - Benchmark and optimisation rounds: `benchmark/README.md`, `benchmark/JOURNAL.md`, skill `/optimize`.
