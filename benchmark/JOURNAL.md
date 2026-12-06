@@ -35,7 +35,8 @@ AI corrects the print's typos 1 / 3; AI confirms a wrong reading away from an ed
 noise 5 / 10; degenerate split boxes 6 / 4; p4 cut line ends 2 / 4. Layout regions (2026-11-11) changed order and
 geometry, not these text causes; their own losses are listed in that round's Next.
 
-22. The user's idea (2026-12-06): once the structure pass (#51) is merged, the user runs about four newsletters through
+22. The user's idea (2026-12-06): with the structure pass (#51) merged and word boxes deletable in manual review
+    (a picture read as letters), the user runs about four newsletters through
     the program from start to finish, correcting by hand whatever is wrong; then diff the exported results against
     the uncorrected ones (manual corrections, layout edits, reviewed spots) and pick the next optimisations from what
     the user actually had to change. Needs: a way to list a project's manual changes (corrections.json, layout
@@ -110,7 +111,7 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
-### 2026-12-06 structure-pass (feat/structure-pass b05b984, issue #51, awaiting the user's merge)
+### 2026-12-06 structure-pass (feat/structure-pass -> main d3b12a6, issue #51, kept)
 Hypothesis: the prototype's AI structure pass, built into step `order` with the fixed model the user chose
 (codex gpt-6.1-terra medium; ADR 0008), fixes the AI-read article Markdown's headings and captions as measured.
 Trials: no benchmark trial (text layer unchanged by construction and test; Local OCR trials never run the pass).
@@ -118,8 +119,8 @@ Experiment `structure-pass` (`replay.py`, `NOTES.md`, `compare-doc2.html`): stor
 doc1 26 / 5 / 1 and its text exactly; live (12 requests, ~95 k tokens per document, 14-34 s per page): doc1 25 / 2 / 2
 -> 26 / 4 / 1; doc2 false 11 -> 0, missing 1 -> 0, captions 25 -> 0, 2 more bold lead-ins than the prototype.
 Decision: tests pass (406); doc2 meets the prototype, doc1 misses the issue's "<= 2 false" (4, the prototype terra
-had 5), so the merge waits for the user's yes.
-Next: after the merge, idea 22 (the user's four newsletters end to end); idea 23 for the leftovers.
+had 5); the user judged the live doc2 result good and it was merged.
+Next: idea 22 (the user's four newsletters end to end); idea 23 for the leftovers.
 
 ### 2026-12-05 ai-reading-doc2-full (feature/ai-reading -> main; experiment, nothing in the program changed)
 Hypothesis: AI reading holds over the whole second document (zpravodaj 1998-11, no reference, by eye): boxes (#48
