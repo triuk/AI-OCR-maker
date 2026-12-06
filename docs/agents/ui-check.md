@@ -1,0 +1,64 @@
+# Checking the WebUI headless
+
+How to see a UI change working in the real application without a desktop browser: a copy of a project in a scratch
+library, the server alone, and a Playwright script driving the system Chromium.
+
+## 1. A scratch library with a copy of a project
+
+Never point a check at the person's library (`~/.local/share/ai-ocr-maker/library`): a check may rerun steps or
+record corrections, and one library takes one running application only (`library/.app.lock`). Copy the project
+directory into a library of its own; leave `.app.lock` and `.app-runtime.json` behind.
+
+```bash
+SCRATCH=/path/to/scratchpad/ui-check
+mkdir -p "$SCRATCH/data/library/projects"
+cp -r ~/.local/share/ai-ocr-maker/library/projects/<project-id> "$SCRATCH/data/library/projects/"
+```
+
+`--data-dir` names the directory that holds `library/`, not the library itself.
+
+## 2. The server alone
+
+```bash
+./start.sh --server --data-dir "$SCRATCH/data" --port 8765
+```
+
+Run it in the background. `--server` opens no browser; with an explicit `--port` the server does not fall back to a
+free port, so a busy port fails at once instead of moving. It prints `AI-OCR-maker: http://127.0.0.1:8765/` once it
+listens. Stop it with `kill` on the `pid` in `$SCRATCH/data/library/.app-runtime.json`.
+
+## 3. Playwright with the system Chromium
+
+Every `/api` request needs the session token (header `X-Ocrmaker-Token`, or `?token=` on image URLs). The page reads
+it from `/bootstrap.json` and adds it itself, so a plain `curl` on `/api/...` only gets "Neplatné připojení aplikace";
+drive a browser instead, which also runs the preview scripts. Playwright comes in for the one command and uses
+`/usr/bin/chromium`, so no Playwright browser download is needed:
+
+```bash
+~/.local/share/ai-ocr-maker/tools/uv-<version>/uv run --with playwright python "$SCRATCH/check.py" \
+  http://127.0.0.1:8765/ "$SCRATCH/blocks.png"
+```
+
+```python
+import sys
+from playwright.sync_api import sync_playwright
+
+url, out = sys.argv[1], sys.argv[2]
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path="/usr/bin/chromium")
+    page = browser.new_page(viewport={"width": 1600, "height": 1000})
+    page.on("pageerror", lambda error: print("pageerror:", error))
+    page.on("console", lambda message: message.type == "error" and print("console:", message.text))
+    page.goto(url)
+    page.get_by_text("Bloky", exact=True).click()   # a step tile opens its preview
+    page.wait_for_selector(".block-badge")           # previews draw after their data arrives
+    page.screenshot(path=out)
+    browser.close()
+```
+
+- Write the script outside the checkout (the scratchpad), so it never gets committed.
+- Wait for an element of the preview, not for `networkidle`: a preview draws its page view after its requests have
+  finished, and a screenshot taken at `networkidle` can show the preview's header with an empty body.
+- Look at the screenshot with the Read tool; print `page.inner_text(...)` or `page.inner_html(...)` when text is
+  easier to check than pixels.
+- A console 404 for the favicon is expected; any `pageerror` is a defect.

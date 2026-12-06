@@ -23,6 +23,8 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
   `src/ocrmaker/ui`); `./setup.sh` installs it as the git pre-commit hook.
 - Dependencies are pinned in `uv.lock`, Python in `.python-version`; after editing `pyproject.toml` run
   `~/.local/share/ai-ocr-maker/tools/uv-<version>/uv lock`, then `./setup.sh`.
+- Checking a UI change headless (scratch library, `./start.sh --server`, Playwright on the system Chromium):
+  `docs/agents/ui-check.md`.
 - Benchmark and optimisation rounds: `benchmark/README.md`, `benchmark/JOURNAL.md`, skill `/optimize`.
 
 ## Map
