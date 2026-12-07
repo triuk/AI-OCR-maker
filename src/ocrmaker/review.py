@@ -303,6 +303,14 @@ def note(ctx, index: int, bbox, text) -> dict:
     return {"kind": layer.NOTE, "page": index, "bbox": [x0, y0, x1, y1], "text": " ".join(text.split())}
 
 
+def group_box(ctx, index: int, ids: list[str]) -> list[float] | None:
+    """The box of a group of OCR word ids on a page (the union of their boxes), None when none is known."""
+    recognised = read_page(ctx.result(OCR_STEP), index) if ids and ctx.has_result(OCR_STEP) else None
+    boxes = {word["id"]: word["bbox"] for line in (recognised or {"lines": []})["lines"] for word in line["words"]}
+    known = [boxes[word_id] for word_id in ids if word_id in boxes]
+    return union(known) if known else None
+
+
 def crop(ctx, index: int, word_id: str) -> bytes:
     """A PNG of the working raster around a word's group: its line with a line's height above and below,
     the group outlined in red (as AI reconstruction's crops)."""

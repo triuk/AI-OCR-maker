@@ -93,6 +93,12 @@ def drawn(entry: dict, edit: dict | None, page: dict) -> list[dict] | None:
     return edit["parts"]
 
 
+def changed(entry: dict, edit: dict | None, page: dict) -> bool:
+    """Whether the person changed the page's layout from the AI's of its round (locks included) or wrote a note."""
+    return bool(edit) and (bool(edit["note"].strip())
+                           or shape(effective(entry, edit, page)) != shape(proposal(entry, page)))
+
+
 def _page_edit(edits: dict, entry: dict) -> dict:
     """The page's edit to change: the current one, else a new one in place of an edit of an earlier round."""
     edit = current(edits, entry) or {"round": page_round(entry), "parts": None, "note": ""}

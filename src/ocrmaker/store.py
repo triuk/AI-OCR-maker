@@ -9,6 +9,7 @@ Layout of `<root>/projects/<id>/`:
     steps/<step id>/      the committed result of each step (see ocrmaker.step.StepResult)
     corrections.json      manual corrections, a separate layer applied at export (ADR 0004; ocrmaker.corrections)
     layout.json           the person's layout edits between layout rounds (ocrmaker.layout_review)
+    interventions.jsonl   the intervention log, appended only, never read by the workflow (ocrmaker.interventions)
     cache/<step id>/      a step's results kept across its runs (ocrmaker.step.StepCache), such as AI readings
     diagnostics/<run>.jsonl  diagnostic records of one workflow run
     .run.lock             held while a workflow run owns the project
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -26,6 +28,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .interventions import INTERVENTIONS_FILE, opening
 from .files import read_json, write_json_atomic
 from .locking import FileLock
 
@@ -137,6 +140,7 @@ class ProjectStore:
             project["source"] = {**project.get("source", {}), "size": copy.stat().st_size,
                                   "sha256": digest.hexdigest()}
             write_json_atomic(staging / PROJECT_FILE, project)
+            self._append(staging / INTERVENTIONS_FILE, opening(project))
             staging.rename(self.directory(project_id))
         return project
 
@@ -171,7 +175,8 @@ class ProjectStore:
     def duplicate(self, project_id: str, changes: dict) -> dict:
         """A new project with a copy of another's files and step results, its project file updated by changes.
 
-        Diagnostics, run reports and manual corrections stay behind: the copy's history starts with it.
+        Diagnostics, run reports, manual corrections and the intervention log stay behind: the copy's history
+        starts with it, its log with its own opening entry.
         """
         directory = self.directory(project_id)
         project = self.get(project_id)
@@ -179,10 +184,11 @@ class ProjectStore:
         staging = self.projects / f".new-{copy_id}"
         with self._staging(staging):
             shutil.copytree(directory, staging, ignore=shutil.ignore_patterns(
-                "diagnostics", "reports", "corrections.json", ".run.lock", ".working-*"))
+                "diagnostics", "reports", "corrections.json", INTERVENTIONS_FILE, ".run.lock", ".working-*"))
             created = now()
             copy = {**project, **changes, "id": copy_id, "created": created, "updated": created, "version": 1}
             write_json_atomic(staging / PROJECT_FILE, copy)
+            self._append(staging / INTERVENTIONS_FILE, opening(copy))
             staging.rename(self.directory(copy_id))
         return copy
 
@@ -270,3 +276,25 @@ class ProjectStore:
 
     def write_layout_edits(self, project_id: str, edits: dict) -> None:
         write_json_atomic(self.directory(project_id) / LAYOUT_FILE, edits)
+
+    # Intervention log --------------------------------------------------------------------------------
+
+    def interventions(self, project_id: str) -> list[dict]:
+        """The project's intervention log (ocrmaker.interventions), oldest entry first."""
+        path = self.directory(project_id) / INTERVENTIONS_FILE
+        if not path.is_file():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def log_intervention(self, project_id: str, entry: dict) -> None:
+        """Append one entry to the project's intervention log, stamped with the time now."""
+        self.get(project_id)
+        self._append(self.directory(project_id) / INTERVENTIONS_FILE, entry)
+
+    def _append(self, path: Path, entry: dict) -> None:
+        # One write of one line in append mode: entries of concurrent writers never interleave.
+        line = json.dumps({"kind": entry["kind"], "time": now(), **entry}, ensure_ascii=False) + "\n"
+        with self._lock, path.open("a", encoding="utf-8") as writer:
+            writer.write(line)
+            writer.flush()
+            os.fsync(writer.fileno())

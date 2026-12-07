@@ -48,6 +48,9 @@ Each module's docstring is the authority for its format and rules; this list say
   `hunspell.py`. AI reconstruction: `reconstruction.py`; Web lookup: `lookup.py`; both applied by `transcription.py`.
   Manual corrections: `corrections.py`, review service `review.py`; deleting a word box in manual review corrects its
   group to "" (shown struck through, restorable; editor `ui/previews/review.js`).
+- Intervention log (GLOSSARY: Intervention): `interventions.py`, `interventions.jsonl` appended by `Workflow` and
+  `ProjectStore` for every intervention, never read by the workflow; a new Workflow operation the person triggers
+  logs one.
 - Export: OCR PDF `textlayer.py`, verified by `verify.py`; article Markdown `articletext.py`. Every word's text
   comes from `ExportStep.exported_words`, the one place where reconstructions and corrections apply.
 - AI requests: `ctx.language.ask(...)` (`language.py`; CLIs on PATH or `OCRMAKER_CLAUDE` / `OCRMAKER_CODEX`).

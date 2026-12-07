@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import corrections as manual
-from . import existing_text, layout_review, providers, report, review
+from . import existing_text, interventions, layout_review, providers, report, review
 from . import settings as project_settings
 from .diagnostics import Diagnostics, new_run_id
 from .errors import Conflict, ConfirmationRequired, StepError, StepInterrupted
@@ -114,9 +114,16 @@ class Workflow:
         return self._view(self.store.get(project_id))
 
     def update_settings(self, project_id: str, changes: dict) -> dict:
+        before = []
+
         def change(project):
+            before.append(project_settings.merged(project["settings"], {}))
             project["settings"] = project_settings.merged(project["settings"], changes)
-        return self._view(self.store.mutate(project_id, change))
+        project = self.store.mutate(project_id, change)
+        entry = interventions.settings(before[-1], project["settings"])
+        if entry:
+            self.store.log_intervention(project_id, entry)
+        return self._view(project)
 
     def delete(self, project_id: str) -> None:
         """Delete a project with all its results; a project in the middle of a run is refused."""
@@ -185,6 +192,10 @@ class Workflow:
         """Ask a running operation to stop at the step's next checkpoint; False when nothing runs."""
         with self._active_lock:
             active = self._active.get(project_id)
+        if active and not active[0].is_set():  # asking again stops nothing more
+            steps = self.store.get(project_id)["steps"]
+            self.store.log_intervention(project_id, interventions.stop(
+                next((step_id for step_id in STEP_IDS if steps[step_id]["state"] == RUNNING), None)))
         if active:
             active[0].set()
         return bool(active)
@@ -323,10 +334,13 @@ class Workflow:
         if source not in manual.SOURCES:
             raise ValueError("Neznámý původ ruční opravy.")
 
+        requested = {}
+
         def change(stored: list[dict]) -> dict | None:
             made = review.correction(self._review(project_id), page, word_id, text, stored)
+            requested.update(made, source=source)
             return manual.put_text(stored, made, source)
-        return self._change_corrections(project_id, change)
+        return self._change_corrections(project_id, change, requested=requested)
 
     def suggestions(self, project_id: str, correction_id: str | None = None) -> list[dict]:
         """The open markers of the review queue that carry a propagation suggestion (ocrmaker.review), in
@@ -358,15 +372,27 @@ class Workflow:
 
     def revert_correction(self, project_id: str, correction_id: str) -> None:
         """Remove one manual correction; the word is exported as the automatic steps wrote it again."""
-        self._change_corrections(project_id, lambda stored: manual.remove(stored, correction_id))
+        self._change_corrections(project_id, lambda stored: manual.remove(stored, correction_id),
+                                 action=interventions.REVERT)
 
-    def _change_corrections(self, project_id: str, change: Callable[[list[dict]], Any]) -> Any:
-        """Change the stored manual corrections in place under the run lock (refused during a run)."""
+    def _change_corrections(self, project_id: str, change: Callable[[list[dict]], Any], *,
+                            action: str = interventions.SET, requested: dict | None = None) -> Any:
+        """Change the stored manual corrections in place under the run lock (refused during a run), and log the
+        change as an intervention. A change stores one correction at most; requested is the text correction
+        `change` asked for (filled in by it), see interventions.correction."""
         lock = self._lock(project_id)
         try:
             stored = self.store.corrections(project_id)
+            earlier = list(stored)
             outcome = change(stored)
             self.store.write_corrections(project_id, stored)
+            made = [item for item in stored if item not in earlier]
+            replaced = [item for item in earlier if item not in stored]
+            if made or replaced:
+                results = _Results(lambda step_id: self.result(project_id, step_id))
+                self.store.log_intervention(project_id, interventions.correction(
+                    action, made[0] if made else None, replaced,
+                    lambda page, ids: review.group_box(results, page, ids), requested or None))
             return outcome
         finally:
             lock.release()
@@ -434,9 +460,23 @@ class Workflow:
             raise ConfirmationRequired(
                 f"Úprava rozvržení po schválení zahodí {corrections} "
                 f"{_plural(corrections, 'ruční opravu', 'ruční opravy', 'ručních oprav')}.", corrections)
+        self.store.log_intervention(project_id, interventions.layout_reopened(corrections))
         self.store.write_corrections(project_id, [])
         self._invalidate(project_id, AFTER_LAYOUT)
         self.store.mutate(project_id, lambda project: project.update(layout=WAITING))
+
+    def _log_layout(self, project_id: str, trigger: str) -> None:
+        """Log every page the person changed as it leaves their hands: a round takes the pages it sends again, approval
+        every changed page. The editor's saves before are only steps on the way; approval is an intervention too."""
+        data = self._layout_data(project_id)
+        edits = self.store.layout_edits(project_id)
+        for entry, page in zip(data["pages"], self._prepared_pages(project_id)):
+            edit = layout_review.current(edits, entry)
+            if layout_review.changed(entry, edit, page) and (trigger == interventions.APPROVAL
+                                                             or layout_review.wanted(edit)):
+                self.store.log_intervention(project_id, interventions.layout_page(trigger, entry, edit, page))
+        if trigger == interventions.APPROVAL:
+            self.store.log_intervention(project_id, interventions.layout_approved(data.get("round", 1)))
 
     def _layout_data(self, project_id: str) -> dict:
         """The Layout regions result as the last round left it, also while a round runs or after one failed."""
@@ -503,7 +543,8 @@ class Workflow:
         return lambda run_id, stop: self._run_sequence(project_id, run_id, stop, STEPS[FIRST_MANUAL:])
 
     def _plan_rerun(self, project_id: str, step_id: str, discard_corrections: int | None = None,
-                    fresh: bool = False) -> Callable[[str, threading.Event], None]:
+                    fresh: bool = False, *, intervention: bool = True) -> Callable[[str, threading.Event], None]:
+        """intervention: the person asked for the rerun (logged); False when it is part of another operation."""
         index = self._step_index(step_id)
         corrections = self.rerun_impact(project_id, step_id)["corrections"]
         if corrections and discard_corrections != corrections:
@@ -514,6 +555,8 @@ class Workflow:
             raise ValueError("Pracovní postup zatím neobsahuje žádný proveditelný krok.")
 
         def work(run_id, stop):
+            if intervention:
+                self.store.log_intervention(project_id, interventions.rerun(step_id, fresh, corrections))
             if index < FIRST_MANUAL:
                 self.store.write_corrections(project_id, [])
             self._invalidate(project_id, STEP_IDS[index:])
@@ -529,12 +572,17 @@ class Workflow:
         data = self._layout_waiting(project_id)
         if not layout_review.to_process(self.store.layout_edits(project_id), data["pages"]):
             raise ValueError("Není co zpracovat: žádná strana nemá odemčenou oblast ani poznámku.")
-        return lambda run_id, stop: self._run_sequence(project_id, run_id, stop, [DEFINITIONS[REGIONS_STEP]])
+
+        def work(run_id, stop):
+            self._log_layout(project_id, interventions.ROUND)
+            self._run_sequence(project_id, run_id, stop, [DEFINITIONS[REGIONS_STEP]])
+        return work
 
     def _plan_layout_approval(self, project_id: str) -> Callable[[str, threading.Event], None]:
         self._layout_waiting(project_id)
 
         def work(run_id, stop):
+            self._log_layout(project_id, interventions.APPROVAL)
             self.store.mutate(project_id, lambda project: project.update(layout=APPROVED))
             self._run_sequence(project_id, run_id, stop, [DEFINITIONS[REGIONS_STEP]])
             if self.store.get(project_id)["steps"][REGIONS_STEP]["state"] in FINISHED:
@@ -546,9 +594,10 @@ class Workflow:
         layer = existing_text.survey_file(self.store.base_pdf(project_id))
         if layer is None or layer["visible"]:
             raise ValueError(existing_text.refusal_message(layer))
-        rerun = self._plan_rerun(project_id, PAGES_STEP)
+        rerun = self._plan_rerun(project_id, PAGES_STEP, intervention=False)
 
         def work(run_id, stop):
+            self.store.log_intervention(project_id, interventions.text_layer_removed(layer["pages"], layer["words"]))
             clock = time.monotonic()
             diagnostics = Diagnostics(self.store.diagnostics_dir(project_id))
             source = self.store.source_pdf(project_id)

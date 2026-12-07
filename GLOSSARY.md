@@ -125,8 +125,15 @@ The text of an illegible marker the user has resolved, offered for another illeg
 A note the user attaches to a region dragged on the page during manual review. It is kept with the manual corrections and listed in the report; it changes no text.
 
 **Manual correction**:
-A change the user makes during manual review: a word's text (typed, or an accepted propagation suggestion) or a region note. The reading order is not one: it is decided in the layout step. It is kept apart from step results and applied when the project is exported, so it never causes earlier steps to run again. Running an earlier step again discards all manual corrections.
+A change the user makes during manual review: a word's text (typed, or an accepted propagation suggestion) or a region note. The reading order is not one: it is decided in the layout step. It is kept apart from step results and applied when the project is exported, so it never causes earlier steps to run again. Running an earlier step again discards all manual corrections. Every manual correction is also an intervention.
 _Avoid_: Edit, fix (too generic)
+
+**Intervention**:
+Anything the user does outside the automatic workflow that changes the result or steers the automation: a layout edit, a layout note or approval, a manual correction or its revert, a settings change, running a step again, stopping a run, removing an earlier text layer. Looking at results and downloading the export are not interventions.
+_Avoid_: Manual change, edit (an edit is a layout edit)
+
+**Intervention log**:
+The record of every intervention in a project, in the order made, kept for comparing the user's work with what the automation produced. Nothing removes an entry: neither a revert nor running a step again. The workflow never reads it.
 
 ### Evaluation
 

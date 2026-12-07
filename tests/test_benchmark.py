@@ -39,6 +39,9 @@ def test_trials_share_the_local_steps_and_are_scored_against_the_reference(tmp_p
     assert ran == {"regions", "ocr", "layout", "order", "problems", "reconstruct", "lookup", "review", "export"}
     # No person approves a trial's layout: it measures the automatic result.
     assert first["settings"]["layout_auto_approve"] is True
+    # Nor does anyone intervene: the trial's intervention log holds only its opening entry, with its settings.
+    [opening] = benchmark.store.interventions(first["project"])
+    assert opening["kind"] == "opened" and opening["settings"] == first["settings"]
     assert second["ai"]["requests"] >= 1
     assert [trial["id"] for trial in benchmark.trials()] == [first["id"], second["id"]]
 
