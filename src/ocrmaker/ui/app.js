@@ -87,6 +87,7 @@ function finishedShare(p) {
 }
 
 function renderProjects() {
+  const focused = $("projects").contains(document.activeElement) ? document.activeElement.dataset : null;
   const term = $("projectSearch").value.trim().toLowerCase();
   const visible = projects.filter(p => p.name.toLowerCase().includes(term));
   $("projectCount").textContent = projects.length;
@@ -114,6 +115,11 @@ function renderProjects() {
     selectProject(tool.dataset.for);
     if (tool.dataset.tool === "settings") openSettings(); else act(showDiagnostics);
   });
+  if (focused) {
+    const selector = focused.project ? `[data-project="${CSS.escape(focused.project)}"]`
+      : `[data-for="${CSS.escape(focused.for)}"][data-tool="${focused.tool}"]`;
+    $("projects").querySelector(selector)?.focus({preventScroll: true});
+  }
 }
 
 function renderWorkspace() {
@@ -169,7 +175,7 @@ function renderSteps(p) {
 }
 
 function revealStep() {
-  const tile = $("steps").querySelector(".step:focus, .selected");
+  const tile = $("steps").querySelector(".step:focus") || $("steps").querySelector(".selected");
   if (!tile) return;
   const strip = $("steps").parentElement;
   const item = tile.getBoundingClientRect(), bounds = strip.getBoundingClientRect();

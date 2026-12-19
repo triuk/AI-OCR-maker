@@ -177,14 +177,26 @@
       if (state.tab === "text" && (!state.selected || state.selected.page === view.index)) renderText(view);
       if (state.tab === "notes" && (!state.note || state.note.page === view.index)) renderNotes(view);
     }
-    async function closeWord(selected) {
-      if (state.selected !== selected) return;
-      state.selected = null;
+    async function closeEditor(editor, tab) {
+      const key = tab === "text" ? "selected" : "note";
+      if (state[key] !== editor) return false;
+      state[key] = null;
       await state.viewer.redraw();
-      if (state.selected || state.tab !== "text") return;
+      // A click can open a visible page beside the centre. Keep its transcript without scrolling
+      // the scan, unless the user moved to a different page while editing.
+      if (editor && editor.page !== state.viewer.page() && editor.centre === state.viewer.page()) {
+        const view = await pageView(editor.page);
+        if (state[key] || state.tab !== tab || editor.centre !== state.viewer.page()) return false;
+        if (tab === "text") renderText(view);
+        else renderNotes(view);
+      }
+      return !state[key] && state.tab === tab;
+    }
+    async function closeWord(selected) {
+      if (!await closeEditor(selected, "text")) return;
       // One correction may span multiple displayed words. Prefer the same word within the group.
       const start = $('.review-text [tabindex="0"]');
-      const group = selected && selected.page === state.viewer.page()
+      const group = selected
         ? container.querySelectorAll(`.review-text [data-target="${CSS.escape(selected.target)}"]`)
         : [];
       const word = group[selected?.offset] || group[0];
@@ -433,7 +445,7 @@
       focusEditor(input); input.select();
     }
     async function openWord(page, target, offset = 0) {
-      const selected = state.selected = {page, target, offset};
+      const selected = state.selected = {page, target, offset, centre: state.viewer.page()};
       const view = await pageView(page);
       if (selected !== state.selected) return;
       if (state.tab !== "text") showTab("text");
@@ -470,10 +482,7 @@
       const input = panel.querySelector(".note-input");
       input.oninput = () => { editing.text = input.value; };
       async function close(id) {
-        if (state.note !== editing) return;
-        state.note = null;
-        await state.viewer.redraw();
-        if (state.note || state.tab !== "notes") return;
+        if (!await closeEditor(editing, "notes")) return;
         const button = id && panel.querySelector(`[data-note="${CSS.escape(id)}"]`);
         (button || panel.querySelector("[data-area]"))?.focus();
       }
@@ -494,6 +503,7 @@
       focusEditor(input);
     }
     async function openNote(note) {
+      note.centre = state.viewer.page();
       state.note = note;
       const view = await pageView(note.page);
       if (note !== state.note) return;
