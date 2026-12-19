@@ -33,7 +33,7 @@
     let defs = root.querySelector("defs");
     if (!defs) {
       defs = svg("defs", {}, root);
-      const marker = svg("marker", {id: "order-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7,
+      const marker = svg("marker", {id: `order-arrow-${page.index}`, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7,
                                     markerHeight: 7, orient: "auto-start-reverse", markerUnits: "strokeWidth"}, defs);
       svg("path", {d: "M0,0 L10,5 L0,10 z", class: "order-arrow-head"}, marker);
     }
@@ -42,11 +42,14 @@
       const label = `${GROUPS[item.kind] || item.kind} ${item.number}`;
       const tip = `${label} (${item.id})\nBloky v pořadí: ${item.blocks.map(block => block.number).join(" → ")}`
         + (item.continues ? `\nNavazuje na ${item.continues} z předchozí strany` : "");
-      for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`, "data-tip": tip}, layer);
+      for (const block of item.blocks) {
+        const detail = block.rows ? `\nTabulka (${block.rows} × ${block.columns}), čtení po řádcích` : "";
+        box(block.bbox, {class: `order-block ${cls}`, "data-tip": tip + detail}, layer);
+      }
       // Arrows from each block's centre to the next one's, in raster pixels so they stay upright and sharp.
       for (let i = 1; i < item.blocks.length; i++) {
         const [x1, y1] = centre(page, item.blocks[i - 1].bbox), [x2, y2] = centre(page, item.blocks[i].bbox);
-        svg("line", {x1, y1, x2, y2, class: `order-arrow ${cls}`, "marker-end": "url(#order-arrow)"}, root);
+        svg("line", {x1, y1, x2, y2, class: `order-arrow ${cls}`, "marker-end": `url(#order-arrow-${page.index})`}, root);
       }
       const [x, y] = corner(page, item.blocks[0].bbox);
       const text = item.continues ? `${item.number} ↩` : String(item.number);

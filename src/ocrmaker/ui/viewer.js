@@ -1,6 +1,6 @@
 "use strict";
 // The step preview viewer every step reuses: the working raster of a page with the step's overlay on top,
-// page navigation, zoom (wheel, buttons, keys) and pan (drag). Steps draw in source page coordinates
+// continuous scrolling, zoom (Ctrl+wheel, buttons, keys) and pan (drag). Steps draw in source page coordinates
 // (see ocrmaker/pages.py); the viewer maps them onto the raster with the page's to_raster matrix.
 //
 //   ocrmaker.pageViewer(container, project, step, {
@@ -9,18 +9,18 @@
 //     legend: [{label, cls}],              // optional: overlay classes explained under the toolbar
 //     load(index) {},                      // optional: the overlay of a page (default: the step's overlay)
 //     select(element, page) {},            // optional: a click (not a drag) on an element with data-select
-//     onpage(page) {},                     // optional: called whenever another page is shown
+//     active(overlay, page) {},          // optional: update the side panel only for the current page
 //     sketching() {},                      // optional: true while a drag should draw a region, not pan
 //     region(bbox, page) {},               // optional: a region dragged while sketching, [x0, y0, x1, y1]
 //                                          // in source page coordinates
 //   });
 //
-// It resolves to a handle {show(index), redraw(), page()} for screens that drive the viewer themselves.
+// It resolves to a handle {show(index, bbox), redraw(), page()} for screens that drive the viewer themselves.
 // Elements with a data-tip attribute show its text on hover; svg(tag, attrs, parent) creates elements.
 (function () {
   const NS = "http://www.w3.org/2000/svg";
-  const MIN_SCALE = 0.02, MAX_SCALE = 8, STEP = 1.25;
-  // The page shown last per project and step, so polling re-renders and step switches keep it.
+  const STEP = 1.25;
+  // Keep the place in the document across steps, even when the preview pane changes size.
   const remembered = {};
 
   function svg(tag, attrs = {}, parent = null) {
@@ -47,6 +47,7 @@
   async function pageViewer(container, project, step, options = {}) {
     const {api, apiUrl, esc} = window.ocrmaker;
     const pages = (await api(`/projects/${project.id}/pages`)).pages;
+    if (!container.isConnected) return;
     if (!pages.length) {
       container.innerHTML = `<p class="placeholder">Stránky zatím nejsou načtené. Nejprve dokončete Import.</p>`;
       return;
@@ -54,182 +55,275 @@
     const legend = (options.legend || []).map(item => `<span class="legend-item"><i class="${esc(item.cls)}"></i>${esc(item.label)}</span>`).join("");
     container.innerHTML = `<div class="viewer">
       <div class="viewer-toolbar">
-        <button data-act="prev" title="Předchozí stránka (PageUp)" aria-label="Předchozí stránka">‹</button>
-        <select class="viewer-page" aria-label="Stránka">${pages.map(p => `<option value="${p.index}">Strana ${p.index + 1} z ${pages.length}</option>`).join("")}</select>
-        <button data-act="next" title="Další stránka (PageDown)" aria-label="Další stránka">›</button>
-        <span class="viewer-gap"></span>
-        <button data-act="out" title="Oddálit (−)" aria-label="Oddálit">−</button>
-        <span class="viewer-zoom" title="Měřítko vůči pracovnímu obrazu"></span>
-        <button data-act="in" title="Přiblížit (+)" aria-label="Přiblížit">+</button>
-        <button data-act="fit" title="Celá stránka (0)">Celá stránka</button>
-        <button data-act="width" title="Na šířku okna">Na šířku</button>
+        <span class="viewer-page"></span>
+        <div class="viewer-tools">
+          <button data-act="out" title="Oddálit (−)" aria-label="Oddálit">−</button>
+          <button data-act="width" class="viewer-zoom" title="Na šířku okna (0)" aria-label="Na šířku okna"></button>
+          <button data-act="in" title="Přiblížit (+)" aria-label="Přiblížit">+</button>
+        </div>
+        <button data-act="fit">Celá stránka</button>
         <button data-act="actual" title="Pixel obrazu na pixel obrazovky">1 : 1</button>
+        <span class="viewer-help">Ctrl + kolečko přiblíží ke kurzoru</span>
       </div>
       ${legend ? `<div class="viewer-legend">${legend}</div>` : ""}
       <div class="viewer-info"></div>
-      <div class="viewer-stage" tabindex="0" aria-label="Náhled stránky; kolečkem myši přibližte, tažením posuňte">
-        <div class="viewer-canvas"><img class="viewer-image" alt="" draggable="false"><svg class="viewer-overlay" xmlns="${NS}"></svg></div>
+      <div class="viewer-window">
+        <div class="viewer-stage" tabindex="0" role="region" aria-label="Náhled dokumentu. Kolečkem posunete stránky, Ctrl a kolečkem změníte měřítko.">
+          <div class="viewer-pages"></div>
+        </div>
         <div class="viewer-tip" hidden></div>
       </div>
     </div>`;
     const $ = selector => container.querySelector(selector);
-    const stage = $(".viewer-stage"), canvas = $(".viewer-canvas"), image = $(".viewer-image");
-    const overlaySvg = $(".viewer-overlay"), tip = $(".viewer-tip"), select = $(".viewer-page");
-    const key = `${project.id}|${step.id}`;
-    let index = Math.min(remembered[key] ?? remembered[project.id] ?? 0, pages.length - 1);
-    let page = null, scale = 1, tx = 0, ty = 0, mode = "fit", loading = 0;
+    const stage = $(".viewer-stage"), stack = $(".viewer-pages"), tip = $(".viewer-tip");
+    const slots = pages.map(page => {
+      const canvas = document.createElement("div");
+      canvas.className = "viewer-canvas";
+      canvas.dataset.page = page.index;
+      canvas.style.setProperty("--pixels", `${page.raster.width}px`);
+      canvas.style.aspectRatio = `${page.raster.width} / ${page.raster.height}`;
+      stack.appendChild(canvas);
+      return canvas;
+    });
+    const saved = remembered[project.id];
+    let index = Math.min(saved?.index ?? 0, pages.length - 1);
+    let zoom = saved?.zoom ?? 1, mode = saved ? saved.mode : "width";
+    const mounted = new Map();
+    const widest = pages.reduce((w, p) => Math.max(w, p.raster.width), 0);
+    const baseWidth = () => Math.max(100, Math.min(1000, stage.clientWidth - 24));
+    const clamp = (x, max) => Math.min(Math.max(0, x), max);
 
-    function apply() {
-      canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
-      $(".viewer-zoom").textContent = `${Math.round(scale * 100)} %`;
+    // Empty slots reserve their exact scroll height. Only visible pages and their neighbours own
+    // an image and SVG. A late response cannot draw into a recycled slot or update another page's panel.
+    function describe(i) {
+      if (i !== index || !stage.isConnected) return;
+      $(".viewer-page").textContent = `Strana ${i + 1} z ${pages.length}`;
+      const entry = mounted.get(i);
+      $(".viewer-info").textContent = entry?.error || (entry?.ready ? options.describe?.(entry.data, pages[i]) || "" : "");
+      if (entry?.ready) options.active?.(entry.data, pages[i]);
     }
-    function fit(how = "fit") {
-      if (!page) return;
+    function mount(i) {
+      const slot = slots[i], page = pages[i];
+      const image = new Image();
+      image.className = "viewer-image";
+      image.draggable = false;
+      image.alt = `Sken strany ${i + 1}`;
+      image.onerror = () => {
+        if (slot.firstChild !== image) return;
+        const retry = document.createElement("button");
+        retry.className = "viewer-retry";
+        retry.textContent = `Stranu ${i + 1} nelze načíst. Zkusit znovu`;
+        retry.onclick = () => mount(i);
+        slot.replaceChildren(retry);
+      };
+      image.src = apiUrl(`/projects/${project.id}/pages/${i}/image`);
+      const root = svg("svg", {class: "viewer-overlay", viewBox: `0 0 ${page.raster.width} ${page.raster.height}`});
+      slot.replaceChildren(image, root);
+      const entry = {root};
+      mounted.set(i, entry);
+      entry.loading = paint(i, entry);
+    }
+    async function paint(i, entry) {
+      const ticket = entry.ticket = Symbol();
+      try {
+        const data = await (options.load ? options.load(i) : overlayOf(project, step, i));
+        if (mounted.get(i) !== entry || ticket !== entry.ticket || !stage.isConnected) return;
+        const page = pages[i];
+        entry.root.replaceChildren();
+        const layer = svg("g", {transform: `matrix(${page.raster.to_raster.join(" ")})`, class: "overlay-layer"}, entry.root);
+        if (data) options.draw?.(layer, data, page, svg);
+        Object.assign(entry, {ready: true, data, error: null});
+      } catch (error) {
+        if (mounted.get(i) !== entry || ticket !== entry.ticket) return;
+        entry.error = `Překryv strany ${i + 1} nelze načíst. ${error.message}`;
+        entry.ready = false;
+      }
+      describe(i);
+    }
+    function redraw() {
+      return Promise.all(Array.from(mounted, ([i, entry]) => paint(i, entry)));
+    }
+    function at(y) {
+      let lo = 0, hi = slots.length - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (slots[mid].offsetTop + slots[mid].offsetHeight + 6 < y) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    function point(x, y) {
+      const i = at(stage.scrollTop + y), slot = slots[i];
+      return {index: i, x: (stage.scrollLeft + x - slot.offsetLeft) / slot.offsetWidth,
+              y: (stage.scrollTop + y - slot.offsetTop) / slot.offsetHeight};
+    }
+    function position(anchor, x, y) {
+      const slot = slots[anchor.index];
+      stage.scrollLeft = slot.offsetLeft + anchor.x * slot.offsetWidth - x;
+      stage.scrollTop = slot.offsetTop + anchor.y * slot.offsetHeight - y;
+    }
+    function update() {
+      if (!stage.isConnected) return;
+      const centre = point(stage.clientWidth / 2, stage.clientHeight / 2);
+      remembered[project.id] = {...centre, zoom, mode};
+      const first = Math.max(0, at(stage.scrollTop) - 1);
+      const last = Math.min(slots.length - 1, at(stage.scrollTop + stage.clientHeight) + 1);
+      for (const i of mounted.keys()) {
+        if (i < first || i > last) {
+          mounted.delete(i);
+          slots[i].replaceChildren();
+        }
+      }
+      for (let i = first; i <= last; i++) if (!mounted.has(i)) mount(i);
+      if (index !== centre.index) {
+        index = centre.index;
+        describe(index);
+      }
+    }
+    function size() {
+      const {width, height} = pages[index].raster;
+      const base = baseWidth();
+      if (mode === "width") zoom = 1;
+      if (mode === "fit") zoom = Math.min(1, (stage.clientHeight - 24) * width / height / base);
+      if (mode === "actual") zoom = width / base;
+      stack.classList.toggle("actual", mode === "actual");
+      stack.style.width = `${(mode === "actual" ? widest : base * zoom) + 24}px`;
+      $(".viewer-zoom").textContent = mode === "actual" ? "1 : 1" : `${Math.round(zoom * 100)} %`;
+    }
+    function zoomAt(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2, how = null) {
+      const anchor = point(x, y);
+      if (mode === "actual") zoom = pages[anchor.index].raster.width / baseWidth();
       mode = how;
-      const {width, height} = page.raster;
-      const sw = stage.clientWidth, sh = stage.clientHeight;
-      scale = how === "actual" ? 1 : how === "width" ? sw / width : Math.min(sw / width, sh / height);
-      scale = Math.min(Math.max(scale, MIN_SCALE), MAX_SCALE);
-      tx = Math.max((sw - width * scale) / 2, 0);
-      ty = how === "fit" ? Math.max((sh - height * scale) / 2, 0) : 0;
-      apply();
+      zoom = Math.min(8, Math.max(0.3, zoom * factor));
+      size();
+      if (mode === "fit") position({index, x: .5, y: .5}, stage.clientWidth / 2, stage.clientHeight / 2);
+      else position(anchor, x, y);
+      update();
     }
-    // Zoom by a factor around a point of the stage (default: its centre), keeping that point still.
-    function zoom(factor, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) {
-      const next = Math.min(Math.max(scale * factor, MIN_SCALE), MAX_SCALE);
-      tx = cx - (cx - tx) * next / scale;
-      ty = cy - (cy - ty) * next / scale;
-      scale = next; mode = null;
-      apply();
+    function show(i, bbox) {
+      const {width, height, to_raster: [a,b,c,d,e,f]} = pages[i].raster;
+      if (bbox) {
+        const x = (bbox[0] + bbox[2]) / 2, y = (bbox[1] + bbox[3]) / 2;
+        position({index: i, x: (a*x + c*y + e) / width, y: (b*x + d*y + f) / height},
+                 stage.clientWidth / 2, stage.clientHeight / 2);
+      } else stage.scrollTop = slots[i].offsetTop - 12;
+      update();
+      return redraw();
     }
-
-    async function show(next) {
-      index = Math.min(Math.max(next, 0), pages.length - 1);
-      remembered[key] = remembered[project.id] = index;
-      select.value = String(index);
-      $('[data-act="prev"]').disabled = index === 0;
-      $('[data-act="next"]').disabled = index === pages.length - 1;
-      page = pages[index];
-      const ticket = ++loading;
-      const {width, height} = page.raster;
-      image.width = width; image.height = height;
-      overlaySvg.setAttribute("width", width); overlaySvg.setAttribute("height", height);
-      overlaySvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      overlaySvg.replaceChildren();
-      image.src = apiUrl(`/projects/${project.id}/pages/${index}/image`);
-      if (mode) fit(mode); else apply();  // a page change keeps the user's own zoom and position
-      if (options.onpage) options.onpage(page);
-      const overlay = options.load ? await options.load(index) : await overlayOf(project, step, index);
-      if (ticket !== loading) return;
-      // Everything a step draws is in source page coordinates; this group maps them onto the raster.
-      const layer = svg("g", {transform: `matrix(${page.raster.to_raster.join(" ")})`, class: "overlay-layer"}, overlaySvg);
-      if (overlay && options.draw) options.draw(layer, overlay, page, svg);
-      $(".viewer-info").textContent = options.describe ? options.describe(overlay, page) || "" : "";
-    }
-
     container.querySelectorAll("[data-act]").forEach(button => button.onclick = () => {
       const act = button.dataset.act;
-      if (act === "prev") show(index - 1);
-      else if (act === "next") show(index + 1);
-      else if (act === "in") zoom(STEP);
-      else if (act === "out") zoom(1 / STEP);
-      else fit(act);
+      if (act === "in") zoomAt(STEP);
+      else if (act === "out") zoomAt(1 / STEP);
+      else zoomAt(1, undefined, undefined, act);
     });
-    select.onchange = () => show(Number(select.value));
-    stage.addEventListener("wheel", event => {
+    wheelZoom(stage, (factor, x, y) => {
+      const rect = stage.getBoundingClientRect();
+      zoomAt(factor, x - rect.left, y - rect.top);
+    });
+    stage.onkeydown = event => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "0") zoomAt(1, undefined, undefined, "width");
+      else if (["+", "=", "-"].includes(event.key)) zoomAt(event.key === "-" ? 1 / STEP : STEP);
+      else return; // native arrows, Space, Home, End, PageUp and PageDown
       event.preventDefault();
-      const rect = stage.getBoundingClientRect();
-      zoom(Math.pow(STEP, -Math.sign(event.deltaY)), event.clientX - rect.left, event.clientY - rect.top);
-    }, {passive: false});
-    stage.ondblclick = () => fit(mode === "fit" ? "actual" : "fit");
-    let drag = null, sketch = null;
-    // A stage point in raster pixels, and a raster rectangle in source page coordinates.
-    const rasterPoint = event => {
-      const rect = stage.getBoundingClientRect();
-      return [(event.clientX - rect.left - tx) / scale, (event.clientY - rect.top - ty) / scale];
     };
-    function toSource(x0, y0, x1, y1) {
+    stage.onscroll = () => { tip.hidden = true; update(); };
+
+    // Keep the initiating page throughout a gesture, even if the pointer crosses the page gap.
+    let drag;
+    function rasterPoint(event, i) {
+      const r = slots[i].getBoundingClientRect(), {width, height} = pages[i].raster;
+      return [clamp((event.clientX - r.left) * width / r.width, width),
+              clamp((event.clientY - r.top) * height / r.height, height)];
+    }
+    function sourceBox(page, x0, y0, x1, y1) {
       const [a, b, c, d, e, f] = page.raster.to_source;
-      const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
-      const xs = corners.map(point => point[0]), ys = corners.map(point => point[1]);
-      const inside = (value, top) => Math.round(Math.min(Math.max(value, 0), top) * 100) / 100;
-      return [inside(Math.min(...xs), page.width), inside(Math.min(...ys), page.height),
-              inside(Math.max(...xs), page.width), inside(Math.max(...ys), page.height)];
+      const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [a*x + c*y + e, b*x + d*y + f]);
+      const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+      return [clamp(Math.min(...xs), page.width), clamp(Math.min(...ys), page.height),
+              clamp(Math.max(...xs), page.width), clamp(Math.max(...ys), page.height)].map(x => Math.round(x * 100) / 100);
     }
     stage.onpointerdown = event => {
-      if (event.button !== 0) return;
-      if (options.sketching && options.sketching() && page) {
-        const [x, y] = rasterPoint(event);
-        sketch = {x, y, rect: svg("rect", {x, y, width: 0, height: 0, class: "viewer-sketch"}, overlaySvg)};
-        stage.setPointerCapture(event.pointerId);
-        return;
+      if (!event.isPrimary || event.button > 1 || drag || event.target === stage || event.target.closest("button")) return;
+      const slot = event.target.closest(".viewer-canvas");
+      const i = slot ? Number(slot.dataset.page) : null;
+      const sketch = event.button === 0 && options.sketching?.();
+      if (sketch && !mounted.get(i)?.ready) return;
+      drag = {id: event.pointerId, i, startX: event.clientX, startY: event.clientY,
+              left: stage.scrollLeft, top: stage.scrollTop, target: event.button === 0 && event.target.closest("[data-select]")};
+      if (sketch) {
+        drag.origin = rasterPoint(event, i);
+        drag.rect = svg("rect", {class: "viewer-sketch"}, mounted.get(i).root);
+      } else if (event.pointerType !== "touch") {
+        stage.classList.add("dragging");
       }
-      const selectable = event.target.closest && event.target.closest("[data-select]");
-      drag = {x: event.clientX - tx, y: event.clientY - ty, startX: event.clientX, startY: event.clientY, selectable};
+      if (event.button === 1) event.preventDefault();
       stage.setPointerCapture(event.pointerId);
-      stage.classList.add("dragging");
+      tip.hidden = true;
     };
     stage.onpointermove = event => {
-      if (sketch) {
-        const [x, y] = rasterPoint(event);
-        Object.entries({x: Math.min(x, sketch.x), y: Math.min(y, sketch.y), width: Math.abs(x - sketch.x),
-                        height: Math.abs(y - sketch.y)}).forEach(([name, value]) => sketch.rect.setAttribute(name, value));
-        return;
-      }
       if (drag) {
-        tx = event.clientX - drag.x; ty = event.clientY - drag.y; mode = null;
-        apply();
-        tip.hidden = true;
+        if (event.pointerId !== drag.id) return;
+        if (drag.rect) {
+          const [sx, sy] = drag.origin, [x, y] = rasterPoint(event, drag.i);
+          const attrs = {x: Math.min(x, sx), y: Math.min(y, sy), width: Math.abs(x - sx), height: Math.abs(y - sy)};
+          for (const [k, v] of Object.entries(attrs)) drag.rect.setAttribute(k, v);
+        } else if (event.pointerType !== "touch") {
+          stage.scrollLeft = drag.left + drag.startX - event.clientX;
+          stage.scrollTop = drag.top + drag.startY - event.clientY;
+        }
         return;
       }
-      const target = event.target.closest && event.target.closest("[data-tip]");
-      if (!target) { tip.hidden = true; return; }
-      const rect = stage.getBoundingClientRect();
-      tip.textContent = target.getAttribute("data-tip");
+      const target = event.target.closest("[data-tip]");
+      if (!target || event.pointerType === "touch") { tip.hidden = true; return; }
+      const r = stage.getBoundingClientRect();
+      tip.textContent = target.dataset.tip;
       tip.hidden = false;
-      tip.style.left = `${Math.min(event.clientX - rect.left + 14, rect.width - tip.offsetWidth - 4)}px`;
-      tip.style.top = `${Math.min(event.clientY - rect.top + 16, rect.height - tip.offsetHeight - 4)}px`;
+      tip.style.left = `${clamp(event.clientX - r.left + 14, r.width - tip.offsetWidth - 4)}px`;
+      tip.style.top = `${clamp(event.clientY - r.top + 16, r.height - tip.offsetHeight - 4)}px`;
     };
-    stage.onpointerup = event => {
-      if (sketch) {
-        const [x, y] = rasterPoint(event);
-        const {width, height} = page.raster;
-        const clamp = (value, top) => Math.min(Math.max(value, 0), top);
-        const [x0, x1] = [clamp(Math.min(x, sketch.x), width), clamp(Math.max(x, sketch.x), width)];
-        const [y0, y1] = [clamp(Math.min(y, sketch.y), height), clamp(Math.max(y, sketch.y), height)];
-        sketch.rect.remove(); sketch = null;
-        // A region smaller than a few screen pixels is a slip, not a region.
-        if ((x1 - x0) * scale >= 6 && (y1 - y0) * scale >= 6 && options.region) options.region(toSource(x0, y0, x1, y1), page);
-        return;
+    stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      const action = drag;
+      drag = null;
+      action.rect?.remove();
+      stage.classList.remove("dragging");
+      if (event.type !== "pointerup") return;
+      const page = pages[action.i];
+      if (action.rect) {
+        const [sx, sy] = action.origin, [x, y] = rasterPoint(event, action.i);
+        const scale = slots[action.i].offsetWidth / page.raster.width;
+        if (Math.min(Math.abs(x - sx), Math.abs(y - sy)) * scale >= 6)
+          options.region(sourceBox(page, sx, sy, x, y), page);
+      } else if (action.target && Math.hypot(event.clientX - action.startX, event.clientY - action.startY) < 5) {
+        options.select?.(action.target, page);
       }
-      // A click that did not move the page selects what it started on.
-      if (drag && drag.selectable && options.select && event.type === "pointerup"
-          && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) options.select(drag.selectable, page);
-      drag = null; stage.classList.remove("dragging");
-    };
-    stage.onpointercancel = () => {
-      drag = null; stage.classList.remove("dragging");
-      if (sketch) { sketch.rect.remove(); sketch = null; }
     };
     stage.onpointerleave = () => { tip.hidden = true; };
-    stage.onkeydown = event => {
-      const pan = 60;
-      const actions = {
-        "+": () => zoom(STEP), "=": () => zoom(STEP), "-": () => zoom(1 / STEP), "0": () => fit("fit"),
-        PageUp: () => show(index - 1), PageDown: () => show(index + 1),
-        ArrowLeft: () => { tx += pan; apply(); }, ArrowRight: () => { tx -= pan; apply(); },
-        ArrowUp: () => { ty += pan; apply(); }, ArrowDown: () => { ty -= pan; apply(); },
-      };
-      if (!actions[event.key]) return;
-      event.preventDefault(); mode = null;
-      actions[event.key]();
-    };
-    // Keep a fitted page fitted when the window or the layout changes size.
-    const resize = new ResizeObserver(() => { if (!container.isConnected) resize.disconnect(); else if (mode) fit(mode); });
+    size();
+    if (saved && saved.index === index) position(saved, stage.clientWidth / 2, stage.clientHeight / 2);
+    update();
+    describe(index);
+    const resize = new ResizeObserver(() => {
+      if (!stage.isConnected) { resize.disconnect(); return; }
+      const anchor = remembered[project.id];
+      if (!anchor) return;
+      size();
+      position(anchor, stage.clientWidth / 2, stage.clientHeight / 2);
+      update();
+    });
     resize.observe(stage);
-    await show(index);
-    return {show, redraw: () => show(index), page: () => index};
+    await mounted.get(index)?.loading;
+    return {show, redraw, page: () => index};
   }
 
-  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, svg, box});
+  function wheelZoom(stage, zoomAt) {
+    stage.addEventListener("wheel", event => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      zoomAt(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.0016)), event.clientX, event.clientY);
+    }, {passive: false});
+  }
+
+  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, wheelZoom, svg, box});
 })();

@@ -324,7 +324,7 @@
       <div class="le-status" hidden></div>
       <div class="le-wrap">
         <div class="le-orderbar" hidden></div>
-        <div class="le-scroller" tabindex="-1"><div class="le-pages"></div></div>
+        <div class="le-scroller" tabindex="0" role="region" aria-label="Rozvržení dokumentu"><div class="le-pages"></div></div>
         <div class="le-process le-panel" hidden></div>
         <div class="le-help le-panel" hidden></div>
         <div class="le-toast" hidden></div>
@@ -1011,11 +1011,7 @@
     scroller.addEventListener("pointerup", endPointer);
     scroller.addEventListener("pointercancel", endPointer);
     scroller.addEventListener("pointerleave", () => { if (!ptr && hover) { const old = hover; hover = null; renderPage(old.page); } });
-    scroller.addEventListener("wheel", e => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      zoomAt(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0016)), e.clientX, e.clientY);
-    }, {passive: false});
+    window.ocrmaker.wheelZoom(scroller, (factor, x, y) => zoomAt(zoom * factor, x, y));
     scroller.addEventListener("dragstart", e => e.preventDefault());
     scroller.addEventListener("contextmenu", e => { if (ptr) e.preventDefault(); });
 
@@ -1130,6 +1126,7 @@
       if (e.key === "?") { togglePanel("help"); return; }
       if (e.key === "+" || e.key === "=") { zoomCentre(1.25); return; }
       if (e.key === "-") { zoomCentre(0.8); return; }
+      if (e.key === "0") { button("zfit").click(); return; }
       switch (key) {
         case "l": toggleLock(); break;
         case "r": rotate(e.shiftKey); break;

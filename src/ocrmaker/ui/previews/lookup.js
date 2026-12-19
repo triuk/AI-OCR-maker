@@ -46,7 +46,7 @@
       </li>`).join("")}</ul>` : "";
   }
 
-  function draw(layer, overlay, host) {
+  function draw(layer, overlay) {
     for (const word of overlay.words) {
       const status = STATUSES[statusOf(word)];
       const lines = [`${status.label}: ${quoted(word.text)}`, `Původní čtení: ${quoted(word.hint)}`];
@@ -63,15 +63,13 @@
       lines.push(word.ids.join(", "));
       box(word.bbox, {class: `rec-word ${status.cls}`, "data-tip": lines.join("\n")}, layer);
     }
-    list(host, overlay);
   }
 
   window.stepPreviews.lookup = async (container, project, step) => {
     container.innerHTML = `<div class="lookup-viewer"></div><div class="lookup-list"></div>`;
     const host = container.querySelector(".lookup-list");
     await pageViewer(container.querySelector(".lookup-viewer"), project, step, {
-      draw: (layer, overlay) => draw(layer, overlay, host),
-      describe: (overlay, page) => { if (!overlay) list(host, null); return describe(overlay, page); },
+      draw, describe, active: overlay => list(host, overlay),
       legend: Object.values(STATUSES),
     });
   };
