@@ -362,12 +362,12 @@ class Workflow:
         return self._change_corrections(project_id, lambda stored: manual.add_note(
             stored, review.note(self._review(project_id), page, bbox, text)))
 
-    def edit_note(self, project_id: str, note_id: str, text: str) -> dict:
-        """Change a region note's text; KeyError for an unknown note."""
+    def edit_note(self, project_id: str, note_id: str, text: str, *, bbox: list[float] | None = None) -> dict:
+        """Change a region note's text and optionally its bounds on the same page; KeyError for an unknown note."""
         def change(stored: list[dict]) -> dict:
             old = manual.find(stored, note_id, manual.NOTE)
-            made = review.note(self._review(project_id), old["page"], old["bbox"], text)
-            return manual.edit_note(stored, note_id, made["text"])
+            made = review.note(self._review(project_id), old["page"], old["bbox"] if bbox is None else bbox, text)
+            return manual.edit_note(stored, note_id, made)
         return self._change_corrections(project_id, change)
 
     def revert_correction(self, project_id: str, correction_id: str) -> None:

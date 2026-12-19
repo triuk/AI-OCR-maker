@@ -178,8 +178,13 @@ def test_the_api_adds_edits_and_removes_region_notes(reviewed):
     assert added.status_code == 200
     note = added.json()["note"]
     assert client.get(f"{base}/review/pages/0").json()["notes"] == [note]
-    assert client.put(f"{base}/review/notes/{note['id']}", json={"text": "Skvrna od kávy"}).json()["note"][
-        "text"] == "Skvrna od kávy"
+    url = f"{base}/review/notes/{note['id']}"
+    moved = client.put(url, json={"text": "Skvrna", "bbox": [20, 50, 180, 95]}).json()["note"]
+    assert moved["id"] == note["id"] and moved["bbox"] == [20, 50, 180, 95]
+    edited = client.put(url, json={"text": "Skvrna od kávy"}).json()["note"]
+    assert edited["text"] == "Skvrna od kávy" and edited["bbox"] == moved["bbox"]
+    assert client.put(url, json={"text": "Mimo stránku", "bbox": [-1, 0, 100, 50]}).status_code == 422
+    assert client.get(f"{base}/review/pages/0").json()["notes"] == [edited]
     assert client.post(f"{base}/review/notes", json={"page": 0, "text": "Bez oblasti"}).status_code == 422
     assert client.delete(f"{base}/corrections/{note['id']}").status_code == 200
     assert client.get(f"{base}/review/pages/0").json()["notes"] == []

@@ -228,8 +228,8 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
 
     @app.put("/api/projects/{project_id}/review/notes/{note_id}")
     def edit_note(project_id: str, note_id: str, body: dict):
-        """Change a region note's text: {"text"}. A note is removed like any correction (DELETE corrections)."""
-        return {"note": workflow.edit_note(project_id, note_id, body.get("text"))}
+        """Change a region note: {"text", "bbox"?}. Omitting the box keeps its original location."""
+        return {"note": workflow.edit_note(project_id, note_id, body.get("text"), bbox=body.get("bbox"))}
 
     @app.delete("/api/projects/{project_id}/corrections/{correction_id}")
     def revert_correction(project_id: str, correction_id: str):

@@ -22,7 +22,7 @@ kind "text" sets what is written for a group of OCR words (Local OCR word ids, `
 
 A correction of a group replaces any earlier correction it shares an id with.
 
-kind "note" is a region note: a note the user attached to a region dragged on the page. It changes no text;
+kind "note" is a region note: a note the user attached to a rectangle on the page. It changes no text;
 manual review shows it over the scan and the report lists it.
 
      "bbox": [x0, y0, x1, y1],    # the region, source page coordinates (ocrmaker.pages), inside the page
@@ -144,10 +144,10 @@ def find(stored: list[dict], correction_id: str, kind: str | None = None) -> dic
     return found
 
 
-def edit_note(stored: list[dict], note_id: str, text: str) -> dict:
-    """Change a stored region note's text (already checked); KeyError for an unknown note."""
+def edit_note(stored: list[dict], note_id: str, made: dict) -> dict:
+    """Replace a checked region note, preserving its id and creation date; KeyError for an unknown note."""
     position = stored.index(find(stored, note_id, NOTE))
-    stored[position] = {**stored[position], "text": text, "updated": now()}
+    stored[position] = {**stored[position], **made, "updated": now()}
     return stored[position]
 
 
