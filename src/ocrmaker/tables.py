@@ -2,19 +2,21 @@
 
 A table is a run of whole blocks in one article and region. Its rows hold cells of original
 word ids. Only a clear vertical gutter shared by the rows can split columns. A wrapped event
-can continue under the description, with an empty date column. Never guess missing cells.
+can continue under the description, with the date and any trailing columns empty. Never
+guess missing cells.
 """
 from __future__ import annotations
 
-import re
 from bisect import bisect
+from collections.abc import Set
 from statistics import median
 
 from .pages import apply_rect, display_matrix, multiply, upright
 from .regions import region_degrees
 
 
-def cells(ids: list[str], boxes: dict[str, list[float]], leaders: set[str]) -> list[list[list[str]]] | None:
+def cells(ids: list[str], boxes: dict[str, list[float]], leaders: set[str], *,
+          bars: Set[str] = frozenset()) -> list[list[list[str]]] | None:
     """Group upright words by baseline and shared gaps. Reject an ambiguous grid as a whole."""
     if len(ids) < 4 or len(set(ids)) != len(ids) or any(i not in boxes for i in ids):
         return None
@@ -23,18 +25,20 @@ def cells(ids: list[str], boxes: dict[str, list[float]], leaders: set[str]) -> l
         return None
 
     # A gap between adjacent words on one line is insufficient. No word on any line may cross it.
+    leaders = leaders | bars
     cuts = []
     right = edge = None
     narrow = set()
     for i in sorted(ids, key=lambda i: boxes[i][0]):
         left, _, end, _ = boxes[i]
-        if right is not None and left - right >= 0.9 * height:
-            cuts.append((right + left) / 2)
-        elif right is not None and left > right and edge in leaders:
-            # A printed bar read as "|" or a dotted leader can fill the gutter. Retain the
-            # characters in the left cell and require the same signal on every row.
-            narrow.add(len(cuts))
-            cuts.append((right + left) / 2)
+        # A printed bar belongs to the left cell even when there is space on both sides.
+        if right is not None and left > right and i not in bars:
+            if left - right >= 0.9 * height:
+                cuts.append((right + left) / 2)
+            elif edge in leaders:
+                # Only a bar or dotted leader on every row can justify a narrow gutter.
+                narrow.add(len(cuts))
+                cuts.append((right + left) / 2)
         if right is None or end > right:
             right, edge = end, i
     if not cuts:
@@ -59,16 +63,17 @@ def cells(ids: list[str], boxes: dict[str, list[float]], leaders: set[str]) -> l
                 return None
             rows.append(row)
             starts.append([(boxes[cell[0]][0], boxes[cell[-1]][2]) for cell in row])
-        elif rows and len(row) == 2 and not row[0] and abs(boxes[row[1][0]][0] - starts[-1][1][0]) <= height \
-                and centre(row[1][0]) - centre(rows[-1][1][-1]) <= 2 * height:
+        elif (rows and row[1] and not row[0] and not any(row[2:])
+              and abs(boxes[row[1][0]][0] - starts[-1][1][0]) <= height
+              and centre(row[1][0]) - centre(rows[-1][1][-1]) <= 2 * height):
             rows[-1][1].extend(row[1])
         else:
             return None
     if len(rows) < 2:
         return None
     # Parallel prose columns can share baselines and a gutter too. Require at least one
-    # compact key column (dates, names or amounts) before interleaving two long texts.
-    if len(cuts) == 1 and all(median(map(len, column)) > 5 for column in zip(*rows)):
+    # compact key column (dates, names or amounts) before interleaving long texts.
+    if all(median(map(len, column)) > 5 for column in zip(*rows)):
         return None
     # Every column must have a consistent left or right edge (amounts are often right-aligned).
     for column in zip(*starts):
@@ -108,8 +113,9 @@ def verified(articles, layout, proposals, page, regions, words):
                 continue
             ids = [w for i in group for line in blocks[i]["lines"] for w in line]
             boxes = {i: apply_rect(frames[region], words[i]["bbox"]) for i in ids if i in words}
-            leaders = {i for i in boxes if re.search(r"(?:^\||\.{3,}|…)$", words[i].get("text", ""))}
-            rows = cells(ids, boxes, leaders)
+            leaders = {i for i in boxes if words[i].get("text", "").endswith(("...", "…"))}
+            bars = {i for i in boxes if words[i].get("text") == "|"}
+            rows = cells(ids, boxes, leaders, bars=bars)
             if rows:
                 tables.append({"blocks": group, "rows": rows})
     return tables

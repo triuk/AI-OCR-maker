@@ -111,6 +111,19 @@ Decision: why kept or not (what to avoid retrying); reference corrections added.
 Next: what the numbers suggest.
 -->
 
+### 2026-12-19 unruled table geometry (main, ADR 0009, kept)
+Hypothesis: a price beside a wrapped event, an isolated vertical bar and three parallel prose columns
+expose gaps in the geometry checks after the structure pass.
+Tests: `.venv/bin/python -m pytest -q -n 0 tests/test_tables.py`, comparing `tables.py` from `86123e7`
+with this change on the same fixtures. Of eight tables, one missed → zero and one split into extra
+cells → zero. Six → eight had every cell and word in order. Of eight cases that should retain their
+original order, one false table → zero. Count the two budget inputs separately, as well as separate
+articles and separate regions. Exclude the Markdown-only escape check.
+Decision: allow lines continuing the second column only when every other column is empty. Keep bars
+with the left cell and require a compact column at every table width.
+Next: these are synthetic boxes and two generated scans with scripted AI answers. Measure live table
+proposals separately on annotated newsletters before extrapolating these counts.
+
 ### 2026-12-06 structure-pass (feat/structure-pass -> main d3b12a6, issue #51, kept)
 Hypothesis: the prototype's AI structure pass, built into step `order` with the fixed model the user chose
 (codex gpt-6.1-terra medium; ADR 0008), fixes the AI-read article Markdown's headings and captions as measured.
