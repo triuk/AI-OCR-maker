@@ -6,7 +6,7 @@ blocks in Layout's order, the article's kind the regions' kind. One request per 
 CONTINUATION_PURPOSE) carries only the text: the page's articles of kind article with their first words and the
 previous page's with their last words. The answer lists the links {"article", "continues"}; it never regroups or
 reorders the articles (`validate_links`, `link`), and an invalid answer leaves the page unlinked ("reason" says
-why). Tables are read row by row by their block (ocrmaker.layout).
+why). Verified tables group whole blocks for reading by row (ADR 0009, ocrmaker.tables).
 
 The Reading order result (`steps/order/`) holds `order.json`:
 
@@ -20,6 +20,7 @@ The Reading order result (`steps/order/`) holds `order.json`:
             "kind": "article",                # "article", "header", "footer" or "ad"
             "blocks": ["p1-b3", "p1-b4"],     # layout block ids in reading order
             "continues": null}],              # the previous page's article id this one continues, or null
+        "tables": [{"blocks": [id, ...], "rows": [[[word_id, ...], ...], ...]}],  # optional, ADR 0009
         "structure": {...} | null}],          # block kinds and paragraph joins (ADR 0008, ocrmaker.structure)
      "links": [{"from": "p1-a3", "to": "p2-a1"}]}   # articles continued across pages, in page order
 

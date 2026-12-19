@@ -44,7 +44,7 @@ Rules:
 - Running headers and footers are not repeated as text; they live in the page comments.
 - Articles start with `<!-- article id=… -->`, ads with `<!-- ad id=… -->`. Headings are `##` (the first
   heading of an article) or `###`. Captions and tables are preceded by `<!-- caption -->` / `<!-- table -->`;
-  a table writes one row per line with cells (found from wide word gaps) separated by " | ".
+  verified cells form a Markdown table with an empty header. Older tables keep their gap-based rows.
 - Paragraphs are layout blocks. A block marked "joined" (the article structure, ADR 0008) continues the
   paragraph, heading or caption of the block before it. Otherwise two body blocks in a row of one article
   (across a column or page) form one paragraph when the first ends with a hyphen or without closing punctuation
@@ -247,6 +247,18 @@ def _block_words(block: dict) -> list[str]:
 
 
 def _table_rows(block: dict) -> list[str]:
+    if block.get("cells"):
+        # A Markdown header is required. Do not promote the first printed row or invent labels.
+        def line(values):
+            return "| " + " | ".join(values) + " |"
+
+        def text(cell):
+            value = " ".join(w["text"] for w in cell if w["text"])
+            return value.replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+        width = len(block["cells"][0])
+        return [line([""] * width), line(["---"] * width),
+                *(line(text(cell) for cell in row) for row in block["cells"])]
     rows = []
     for line in block["lines"]:
         if not line:

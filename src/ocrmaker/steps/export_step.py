@@ -30,6 +30,7 @@ from ..layout import LAYOUT_STEP, read_layout_page
 from ..pages import PREPARED_STEP, read_pages
 from ..reading_order import ORDER_FILE, ORDER_STEP
 from ..structure import structured_block
+from ..tables import in_reading_order
 from ..step import ReportSection, Step, StepContext, StepResult
 from ..transcription import expand
 from ..words import OCR_STEP, read_page
@@ -86,6 +87,8 @@ def reading_articles(ctx, recognised: dict, order_pages: dict[int, dict]) -> lis
         {"id": block, "kind": blocks[block]["kind"], "lines": blocks[block]["lines"],
          **({"label": True} if blocks[block].get("label") else {})}, structure)
         for block in article["blocks"]]} for article in order_pages[index]["articles"]]
+    for article in articles:
+        article["blocks"] = list(in_reading_order(article["blocks"], order_pages[index].get("tables", [])))
     placed = {word for block in layout["blocks"] for line in block["lines"] for word in line}
     rest = [word["id"] for line in recognised["lines"] for word in line["words"] if word["id"] not in placed]
     if rest:
@@ -140,6 +143,10 @@ class ExportStep(Step):
             articles = [{**article, "blocks": [{**block, "lines": [expand(words, line) for line in block["lines"]]}
                                                for block in article["blocks"]]}
                         for article in reading_articles(ctx, recognised, order_pages)]
+            for article in articles:
+                for block in article["blocks"]:
+                    if "cells" in block:
+                        block["cells"] = [[expand(words, cell) for cell in row] for row in block["cells"]]
             # The words no block holds may all write nothing; then there is no article for them.
             articles = [article for article in articles if article["id"] != f"p{index + 1}-rest"
                         or any(line for block in article["blocks"] for line in block["lines"])]

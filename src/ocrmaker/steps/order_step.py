@@ -12,10 +12,10 @@ from __future__ import annotations
 import time
 
 from .. import reading_order as rules
-from .. import structure
+from .. import structure, tables
 from ..language import UNAVAILABLE, PageRequests, request_fields
 from ..layout import LAYOUT_STEP, read_layout_page
-from ..pages import PREPARED_STEP, read_pages
+from ..pages import PREPARED_STEP, read_pages, union
 from ..regions import divided_pages
 from ..step import Step, StepContext
 from ..words import OCR_STEP, ai_read_regions, page_words, read_page
@@ -38,7 +38,8 @@ class OrderStep(Step):
             started = time.monotonic()
             layout = read_layout_page(layout_result, page["index"]) or {"blocks": []}
             recognised = read_page(ocr, page["index"]) or {"lines": []}
-            texts = {word["id"]: word["text"] for word in page_words(recognised)}
+            words = {word["id"]: word for word in page_words(recognised)}
+            texts = {i: word["text"] for i, word in words.items()}
             entry = {"index": page["index"], "source": "regions" if layout["blocks"] else "empty", "reason": None,
                      "request": None}
             articles = rules.region_articles(layout, divided.get(page["index"], []), number)
@@ -60,6 +61,14 @@ class OrderStep(Step):
                 if ai_read_regions(recognised) else None
             if (entry["structure"] or {}).get("reason") and ai.unavailable is None:
                 unstructured.append(number)
+            decision = entry["structure"]
+            proposals = (decision or {}).get("proposals", {})
+            grids = tables.verified(articles, layout, proposals, page, divided.get(page["index"], []), words)
+            if grids:
+                entry["tables"] = grids
+                if decision:
+                    for grid in grids:
+                        decision["kinds"].update({i: "table" for i in grid["blocks"] if i in proposals})
             results.append(entry)
             links += [{"from": article["continues"], "to": article["id"]} for article in articles
                       if article["continues"]]
@@ -108,6 +117,8 @@ class OrderStep(Step):
         entry["request"] = answer.request
         try:
             entry["kinds"], entry["joins"] = structure.decide(answer.data, articles, layout)
+            if proposals := structure.table_proposals(answer.data, layout):
+                entry["proposals"] = proposals
         except ValueError as exc:
             entry["reason"] = str(exc)
         return entry
@@ -122,12 +133,18 @@ class OrderStep(Step):
     @staticmethod
     def _overlay(entry: dict, layout: dict) -> dict:
         blocks = {block["id"]: structure.structured_block(block, entry["structure"]) for block in layout["blocks"]}
+        # Do not draw arrows between the original columns of a table that now reads across.
+        tails = set()
+        for table in entry.get("tables", []):
+            head, *rest = table["blocks"]
+            tails.update(rest)
+            blocks[head] = {**blocks[head], "bbox": union(blocks[i]["bbox"] for i in table["blocks"]),
+                            "rows": len(table["rows"]), "columns": len(table["rows"][0])}
         return {"source": entry["source"], "reason": entry["reason"],
                 "articles": [{"id": article["id"], "number": position, "kind": article["kind"],
                               "continues": article["continues"],
-                              "blocks": [{"id": block, "number": blocks[block]["number"],
-                                          "kind": blocks[block]["kind"], "bbox": blocks[block]["bbox"]}
-                                         for block in article["blocks"]]}
+                              "blocks": [{key: blocks[i][key] for key in ("id", "number", "kind", "bbox", "rows", "columns")
+                                          if key in blocks[i]} for i in article["blocks"] if i not in tails]}
                              for position, article in enumerate(entry["articles"], start=1)]}
 
 

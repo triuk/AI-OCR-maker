@@ -267,11 +267,20 @@ def page_view(ctx, index: int, corrections: list[dict]) -> dict:
                               "bbox": page.box([i for i in deleted["ids"] if i in page.ocr])})
         return shown
 
+    def shown_block(block: dict) -> dict:
+        result = {"id": block["id"], "kind": block["kind"]}
+        if "cells" in block:
+            # Keep the existing lines contract. Cell lengths reflect corrections and deleted words.
+            cells = [[words(cell) for cell in row] for row in block["cells"]]
+            result["cell_sizes"] = [[len(cell) for cell in row] for row in cells]
+            result["lines"] = [[word for cell in row for word in cell] for row in cells]
+        else:
+            result["lines"] = [shown for line in block["lines"] if (shown := words(line))]
+        return result
+
     return {"index": index, "notes": layer.notes(corrections, index), "articles": [
-        {"id": article["id"], "kind": article["kind"], "blocks": [
-            {"id": block["id"], "kind": block["kind"], "lines": [shown for line in block["lines"]
-                                                                 if (shown := words(line))]}
-            for block in article["blocks"]]} for article in page.articles]}
+        {"id": article["id"], "kind": article["kind"], "blocks": [shown_block(b) for b in article["blocks"]]}
+        for article in page.articles]}
 
 
 def correction(ctx, index: int, word_id: str, text: str, corrections: list[dict]) -> dict:

@@ -39,6 +39,10 @@ _Avoid_: TXT export, plain text
 The logical sequence in which a person reads the page: whole articles one after another, each flowing through its columns and continuations.
 _Avoid_: Text order, z-order
 
+**Table**:
+A sequence of related rows whose entries share aligned columns, with or without printed rules. A programme pairing dates with events or a budget pairing items with amounts can be a table. A cell can span several printed lines.
+_Avoid_: List, column of an article
+
 **Layout region**:
 A rectangle of a page holding one column of one article (of any kind: article, header, footer, ad), read top to bottom in its orientation. A page's layout regions form one sequence in reading order; each either starts an article or continues the previous one (labels `3a`, `3b`). Each layout region is read on its own.
 _Avoid_: Block (Layout builds blocks inside a region), part, box; plain "region" (a region note's region is any dragged area)
