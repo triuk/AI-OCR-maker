@@ -71,6 +71,12 @@ Claude Code via a relative symlink). Restart an agent that was running during in
 The launcher caches the engine on first use and verifies its checksum. Allow network access for that
 first download. No API key is needed for detection.
 
+The project Codex hooks in `.codex/hooks.json` check UI edits and run a final pass on Stop.
+Reload the project and review the commands in `/hooks` to trust them. To install or repair local
+wiring (including Claude Code), run `.agents/skills/impeccable/scripts/impeccable hooks on`.
+Use `.agents/skills/impeccable/scripts/impeccable doctor --json` to verify the configuration.
+Local consent stays out of Git. The staged Git check below runs independently.
+
 ```bash
 .agents/skills/impeccable/scripts/impeccable detect src/ocrmaker/ui
 .agents/skills/impeccable/scripts/impeccable detect http://127.0.0.1:8765/

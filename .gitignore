@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .test-artifacts/
 benchmark/prototypes/
+.claude/settings.local.json
+.impeccable/config.local.json
+.impeccable/hook.*.json
