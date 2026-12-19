@@ -102,7 +102,13 @@ function renderProjects() {
         <button class="card-tool" data-tool="settings" data-for="${esc(p.id)}" title="Nastavení projektu" aria-label="Nastavení projektu ${esc(p.name)}">⚙</button>
       </div></div>`;
   }).join("") || `<p class="hint" style="padding:0 7px">${projects.length ? "Žádný projekt neodpovídá hledání." : "Zatím žádné projekty."}</p>`;
-  $("projects").querySelectorAll("[data-project]").forEach(card => card.onclick = () => selectProject(card.dataset.project));
+  $("projects").querySelectorAll("[data-project]").forEach(card => card.onclick = () => {
+    selectProject(card.dataset.project);
+    if ($("toggleProjects").offsetWidth) {
+      $("toggleProjects").setAttribute("aria-expanded", "false");
+      $("toggleProjects").focus();
+    }
+  });
   // The project's own settings and diagnostics: the tool opens its project first.
   $("projects").querySelectorAll("[data-tool]").forEach(tool => tool.onclick = () => {
     selectProject(tool.dataset.for);
@@ -146,6 +152,8 @@ function renderWorkspace() {
 // The layout regions are done but wait for the person to approve them (ADR 0006): the Layout tile says so.
 const layoutWaiting = (p, s) => s.id === "regions" && p.layout === "waiting" && !p.running && ["done", "warning"].includes(s.state);
 function renderSteps(p) {
+  const focused = document.activeElement.dataset.step;
+  const changed = $("steps").querySelector(".selected")?.dataset.step !== selectedStep;
   $("steps").innerHTML = p.steps.map((s, index) => {
     const waiting = layoutWaiting(p, s);
     const left = s.state === "running" ? timeLeft(s.progress) : "";
@@ -156,6 +164,17 @@ function renderSteps(p) {
       <span class="state">${esc(waiting ? "Čeká na schválení" : STATE_LABELS[s.state] || s.state)}</span></button></li>`;
   }).join("");
   $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => { selectedStep = tile.dataset.step; renderWorkspace(); });
+  if (focused) $("steps").querySelector(`[data-step="${focused}"]`)?.focus({preventScroll: true});
+  if (changed) revealStep();
+}
+
+function revealStep() {
+  const tile = $("steps").querySelector(".step:focus, .selected");
+  if (!tile) return;
+  const strip = $("steps").parentElement;
+  const item = tile.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
+  if (item.left < bounds.left + 4) strip.scrollLeft += item.left - bounds.left - 4;
+  else if (item.right > bounds.right - 4) strip.scrollLeft += item.right - bounds.right + 4;
 }
 
 let previewKey = "";
@@ -421,6 +440,9 @@ async function showDiagnostics() {
 }
 
 function wireControls() {
+  window.addEventListener("resize", revealStep);
+  const toggle = $("toggleProjects");
+  toggle.onclick = () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
   $("newProject").onclick = openNewProject;
   $("emptyNewProject").onclick = openNewProject;
   $("newForm").onsubmit = event => act(() => createProject(event));
