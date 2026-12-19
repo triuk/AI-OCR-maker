@@ -15,7 +15,7 @@
 //                                          // in source page coordinates
 //   });
 //
-// It resolves to a handle {show(index, bbox), redraw(), page()} for screens that drive the viewer themselves.
+// It resolves to {show(index, bbox), redraw(), page(), editRegion(index, bbox, apply)}.
 // Elements with a data-tip attribute show its text on hover; svg(tag, attrs, parent) creates elements.
 (function () {
   const NS = "http://www.w3.org/2000/svg";
@@ -42,6 +42,93 @@
       if (error.status === 404) return null;
       throw error;
     }
+  }
+
+  // Both the preview and the layout editor keep the centre in page fractions. Their headers, gaps
+  // and viewport sizes differ. Each slot is positioned relative to its own scrolling stage.
+  function pageViewport(stage, project, slots, rasters, layout, change, margin = 24) {
+    const saved = remembered[project.id];
+    let zoom = saved?.zoom ?? 1, mode = saved ? saved.mode : "width";
+    const baseWidth = () => Math.max(100, Math.min(1000, stage.clientWidth - margin));
+    function at(y) {
+      let lo = 0, hi = slots.length - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const bottom = slots[mid].offsetTop + slots[mid].offsetHeight;
+        if ((bottom + slots[mid + 1].offsetTop) / 2 < y) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    function point(x, y) {
+      const index = at(stage.scrollTop + y), slot = slots[index];
+      return {index, x: (stage.scrollLeft + x - slot.offsetLeft) / slot.offsetWidth,
+                     y: (stage.scrollTop + y - slot.offsetTop) / slot.offsetHeight};
+    }
+    function position(anchor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+      const slot = slots[anchor.index];
+      stage.scrollLeft = slot.offsetLeft + anchor.x * slot.offsetWidth - x;
+      stage.scrollTop = slot.offsetTop + anchor.y * slot.offsetHeight - y;
+    }
+    function update() {
+      if (!stage.isConnected) return;
+      const centre = point(stage.clientWidth / 2, stage.clientHeight / 2);
+      // The centre can land in a page header or a note. Keep that page when the next step has narrower gaps.
+      centre.y = Math.max(0, Math.min(1, centre.y));
+      remembered[project.id] = {...centre, zoom, mode};
+      change?.(centre, Math.max(0, at(stage.scrollTop) - 1),
+               Math.min(slots.length - 1, at(stage.scrollTop + stage.clientHeight) + 1));
+    }
+    function size(i) {
+      const {width, height} = rasters[i];
+      const base = baseWidth();
+      if (mode === "width") zoom = 1;
+      if (mode === "fit") zoom = Math.min(1, (stage.clientHeight - 24) * width / height / base);
+      if (mode === "actual") zoom = width / base;
+      layout(base * zoom, mode === "actual" ? "1 : 1" : `${Math.round(zoom * 100)} %`, mode === "actual");
+    }
+    function zoomAt(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2, how = null) {
+      const anchor = point(x, y);
+      if (mode === "actual") zoom = rasters[anchor.index].width / baseWidth();
+      mode = how;
+      zoom = Math.min(8, Math.max(0.3, zoom * factor));
+      size(anchor.index);
+      if (mode === "fit") position({index: anchor.index, x: .5, y: .5});
+      else position(anchor, x, y);
+      update();
+    }
+    function action(act) {
+      if (act === "in") zoomAt(STEP);
+      else if (act === "out") zoomAt(1 / STEP);
+      else zoomAt(1, undefined, undefined, act);
+    }
+    function zoomKey(event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "0") action("width");
+      else if (["+", "=", "-"].includes(event.key)) action(event.key === "-" ? "out" : "in");
+      else return;
+      event.preventDefault();
+    }
+    function restore() {
+      const anchor = remembered[project.id];
+      size(Math.min(anchor?.index ?? 0, slots.length - 1));
+      if (anchor && slots[anchor.index]) position(anchor);
+      update();
+    }
+    restore();
+    const resize = new ResizeObserver(() => {
+      if (!stage.isConnected) { resize.disconnect(); return; }
+      restore();
+    });
+    resize.observe(stage);
+    stage.onscroll = update;
+    const controller = new AbortController();
+    wheelZoom(stage, (factor, x, y) => {
+      const rect = stage.getBoundingClientRect();
+      zoomAt(factor, x - rect.left, y - rect.top);
+    }, controller.signal);
+    return {zoom: action, zoomKey, position, update, page: () => at(stage.scrollTop + stage.clientHeight / 2),
+            dispose() { resize.disconnect(); controller.abort(); stage.onscroll = null; }};
   }
 
   async function pageViewer(container, project, step, options = {}) {
@@ -85,12 +172,9 @@
       stack.appendChild(canvas);
       return canvas;
     });
-    const saved = remembered[project.id];
-    let index = Math.min(saved?.index ?? 0, pages.length - 1);
-    let zoom = saved?.zoom ?? 1, mode = saved ? saved.mode : "width";
+    let index = -1;
     const mounted = new Map();
     const widest = pages.reduce((w, p) => Math.max(w, p.raster.width), 0);
-    const baseWidth = () => Math.max(100, Math.min(1000, stage.clientWidth - 24));
     const clamp = (x, max) => Math.min(Math.max(0, x), max);
 
     // Empty slots reserve their exact scroll height. Only visible pages and their neighbours own
@@ -143,31 +227,8 @@
     function redraw() {
       return Promise.all(Array.from(mounted, ([i, entry]) => paint(i, entry)));
     }
-    function at(y) {
-      let lo = 0, hi = slots.length - 1;
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (slots[mid].offsetTop + slots[mid].offsetHeight + 6 < y) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo;
-    }
-    function point(x, y) {
-      const i = at(stage.scrollTop + y), slot = slots[i];
-      return {index: i, x: (stage.scrollLeft + x - slot.offsetLeft) / slot.offsetWidth,
-              y: (stage.scrollTop + y - slot.offsetTop) / slot.offsetHeight};
-    }
-    function position(anchor, x, y) {
-      const slot = slots[anchor.index];
-      stage.scrollLeft = slot.offsetLeft + anchor.x * slot.offsetWidth - x;
-      stage.scrollTop = slot.offsetTop + anchor.y * slot.offsetHeight - y;
-    }
-    function update() {
-      if (!stage.isConnected) return;
-      const centre = point(stage.clientWidth / 2, stage.clientHeight / 2);
-      remembered[project.id] = {...centre, zoom, mode};
-      const first = Math.max(0, at(stage.scrollTop) - 1);
-      const last = Math.min(slots.length - 1, at(stage.scrollTop + stage.clientHeight) + 1);
+    function update(centre, first, last) {
+      tip.hidden = true;
       for (const i of mounted.keys()) {
         if (i < first || i > last) {
           mounted.delete(i);
@@ -180,54 +241,23 @@
         describe(index);
       }
     }
-    function size() {
-      const {width, height} = pages[index].raster;
-      const base = baseWidth();
-      if (mode === "width") zoom = 1;
-      if (mode === "fit") zoom = Math.min(1, (stage.clientHeight - 24) * width / height / base);
-      if (mode === "actual") zoom = width / base;
-      stack.classList.toggle("actual", mode === "actual");
-      stack.style.width = `${(mode === "actual" ? widest : base * zoom) + 24}px`;
-      $(".viewer-zoom").textContent = mode === "actual" ? "1 : 1" : `${Math.round(zoom * 100)} %`;
-    }
-    function zoomAt(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2, how = null) {
-      const anchor = point(x, y);
-      if (mode === "actual") zoom = pages[anchor.index].raster.width / baseWidth();
-      mode = how;
-      zoom = Math.min(8, Math.max(0.3, zoom * factor));
-      size();
-      if (mode === "fit") position({index, x: .5, y: .5}, stage.clientWidth / 2, stage.clientHeight / 2);
-      else position(anchor, x, y);
-      update();
+    function layout(width, label, actual) {
+      stack.classList.toggle("actual", actual);
+      stack.style.width = `${(actual ? widest : width) + 24}px`;
+      $(".viewer-zoom").textContent = label;
     }
     function show(i, bbox) {
       const {width, height, to_raster: [a,b,c,d,e,f]} = pages[i].raster;
       if (bbox) {
         const x = (bbox[0] + bbox[2]) / 2, y = (bbox[1] + bbox[3]) / 2;
-        position({index: i, x: (a*x + c*y + e) / width, y: (b*x + d*y + f) / height},
-                 stage.clientWidth / 2, stage.clientHeight / 2);
+        viewport.position({index: i, x: (a*x + c*y + e) / width, y: (b*x + d*y + f) / height});
       } else stage.scrollTop = slots[i].offsetTop - 12;
-      update();
+      viewport.update();
       return redraw();
     }
-    container.querySelectorAll("[data-act]").forEach(button => button.onclick = () => {
-      const act = button.dataset.act;
-      if (act === "in") zoomAt(STEP);
-      else if (act === "out") zoomAt(1 / STEP);
-      else zoomAt(1, undefined, undefined, act);
-    });
-    wheelZoom(stage, (factor, x, y) => {
-      const rect = stage.getBoundingClientRect();
-      zoomAt(factor, x - rect.left, y - rect.top);
-    });
-    stage.onkeydown = event => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "0") zoomAt(1, undefined, undefined, "width");
-      else if (["+", "=", "-"].includes(event.key)) zoomAt(event.key === "-" ? 1 / STEP : STEP);
-      else return; // native arrows, Space, Home, End, PageUp and PageDown
-      event.preventDefault();
-    };
-    stage.onscroll = () => { tip.hidden = true; update(); };
+    const viewport = pageViewport(stage, project, slots, pages.map(p => p.raster), layout, update);
+    container.querySelectorAll("[data-act]").forEach(button => button.onclick = () => viewport.zoom(button.dataset.act));
+    stage.onkeydown = viewport.zoomKey;
 
     // Keep the initiating page throughout a gesture, even if the pointer crosses the page gap.
     let drag;
@@ -236,12 +266,23 @@
       return [clamp((event.clientX - r.left) * width / r.width, width),
               clamp((event.clientY - r.top) * height / r.height, height)];
     }
-    function sourceBox(page, x0, y0, x1, y1) {
-      const [a, b, c, d, e, f] = page.raster.to_source;
+    function mappedBox([a, b, c, d, e, f], width, height, x0, y0, x1, y1) {
       const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [a*x + c*y + e, b*x + d*y + f]);
       const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
-      return [clamp(Math.min(...xs), page.width), clamp(Math.min(...ys), page.height),
-              clamp(Math.max(...xs), page.width), clamp(Math.max(...ys), page.height)].map(x => Math.round(x * 100) / 100);
+      return [clamp(Math.min(...xs), width), clamp(Math.min(...ys), height),
+              clamp(Math.max(...xs), width), clamp(Math.max(...ys), height)];
+    }
+    function sourceBox(page, ...points) {
+      return mappedBox(page.raster.to_source, page.width, page.height, ...points).map(x => Math.round(x * 100) / 100);
+    }
+    // Both input methods work on the displayed raster, including rotated pages.
+    function editRegion(index, bbox, apply) {
+      const page = pages[index], {width, height, to_raster} = page.raster;
+      const scale = [width, height, width, height].map(value => value / 1000);
+      const initial = bbox && mappedBox(to_raster, width, height, ...bbox).map((value, i) => value / scale[i]);
+      editArea({container, title: `Oblast poznámky na straně ${index + 1}`,
+        image: apiUrl(`/projects/${project.id}/pages/${index}/image`), initial,
+        apply: grid => apply(grid === initial ? bbox : sourceBox(page, ...grid.map((value, i) => value * scale[i])))});
     }
     stage.onpointerdown = event => {
       if (!event.isPrimary || event.button > 1 || drag || event.target === stage || event.target.closest("button")) return;
@@ -300,30 +341,93 @@
       }
     };
     stage.onpointerleave = () => { tip.hidden = true; };
-    size();
-    if (saved && saved.index === index) position(saved, stage.clientWidth / 2, stage.clientHeight / 2);
-    update();
-    describe(index);
-    const resize = new ResizeObserver(() => {
-      if (!stage.isConnected) { resize.disconnect(); return; }
-      const anchor = remembered[project.id];
-      if (!anchor) return;
-      size();
-      position(anchor, stage.clientWidth / 2, stage.clientHeight / 2);
-      update();
-    });
-    resize.observe(stage);
     await mounted.get(index)?.loading;
-    return {show, redraw, page: () => index};
+    return {show, redraw, page: () => index, editRegion};
   }
 
-  function wheelZoom(stage, zoomAt) {
+  function wheelZoom(stage, zoomAt, signal) {
     stage.addEventListener("wheel", event => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       zoomAt(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.0016)), event.clientX, event.clientY);
-    }, {passive: false});
+    }, {passive: false, signal});
   }
 
-  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, wheelZoom, svg, box});
+  // The layout editor stores thousandths of the page. Display them as percentages in both editors.
+  function editArea({container, title, image, areas = [], selected = -1, min = 1, initial, apply}) {
+    const {esc} = window.ocrmaker;
+    // The browser dispatches close asynchronously. A shortcut can reopen the editor first.
+    container.querySelector(".area-dialog:not([open])")?.remove();
+    const dialog = document.createElement("dialog");
+    dialog.className = "area-dialog";
+    dialog.setAttribute("aria-label", title);
+    const fields = [["x", "Zleva"], ["y", "Shora"], ["width", "Šířka"], ["height", "Výška"]];
+    dialog.innerHTML = `<form novalidate>
+      <h2>${esc(title)}</h2>
+      ${areas.length ? `<label>Oblast<select name="area" autofocus><option value="-1">Nová oblast</option>
+        ${areas.map((area, i) => `<option value="${i}">${esc(area.label)}</option>`).join("")}</select></label>` : ""}
+      <div class="area-preview"><img alt="Náhled oblasti na skenu">
+        <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <div class="area-fields">${fields.map(([name, label], i) => `<label>${label} (%)
+        <input type="number" name="${name}" required min="${i < 2 ? 0 : min / 10}" max="100" step="0.1"
+          ${!i && !areas.length ? "autofocus" : ""} aria-describedby="area-error"></label>`).join("")}</div>
+      <div class="area-error" id="area-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button">Zrušit</button>
+        <button type="submit" class="primary">Použít oblast</button></div></form>`;
+    const form = dialog.querySelector("form"), chooser = form.elements.area;
+    const inputs = Array.from(form.querySelectorAll("input"));
+    const overlay = form.querySelector("svg"), error = form.querySelector(".area-error");
+    const img = form.querySelector("img");
+    img.onload = () => { img.parentElement.style.width = `min(100%, ${36 * img.naturalWidth / img.naturalHeight}vh)`; };
+    img.src = image;
+    let original, values;
+    function update(confirm = false) {
+      const [x, y, w, h] = inputs.map(el => Math.round(el.valueAsNumber * 10));
+      let invalid = inputs.find(el => !el.validity.valid);
+      let message = `Zadejte procenta od 0 do 100 s nejvýše jedním desetinným místem. Nejmenší rozměr je ${(min / 10).toLocaleString("cs-CZ")} %.`;
+      if (!invalid && (x + w > 1000 || y + h > 1000)) {
+        invalid = inputs[x + w > 1000 ? 2 : 3];
+        message = "Oblast přesahuje stránku. Zmenšete rozměr nebo posuňte začátek.";
+      }
+      inputs.forEach(input => input.setAttribute("aria-invalid", String(input === invalid)));
+      error.textContent = invalid ? message : "";
+      overlay.replaceChildren();
+      if (invalid) {
+        if (confirm) invalid.focus();
+        return;
+      }
+      // Avoid quantising coordinates on unedited axes or expanding an unchanged deskewed note.
+      const sameX = x === values[0] && w === values[2], sameY = y === values[1] && h === values[3];
+      const bounds = sameX && sameY ? original : [sameX ? original[0] : x, sameY ? original[1] : y,
+                                                  sameX ? original[2] : x + w, sameY ? original[3] : y + h];
+      box(bounds, {class: "viewer-sketch", "vector-effect": "non-scaling-stroke"}, overlay);
+      if (confirm) {
+        dialog.close();
+        dialog.remove();
+        apply(bounds, selected);
+      }
+    }
+    function choose(index) {
+      selected = index;
+      original = areas[index]?.bbox || initial || [250, 250, 750, 500];
+      const [x, y, right, bottom] = original.map(Math.round);
+      // A tiny mouse-drawn note may round to zero thousandths at a high zoom.
+      values = [Math.min(x, 1000 - min), Math.min(y, 1000 - min), Math.max(min, right - x), Math.max(min, bottom - y)];
+      inputs.forEach((input, i) => { input.value = values[i] / 10; });
+      update();
+    }
+    if (chooser) {
+      chooser.value = selected;
+      chooser.onchange = () => choose(Number(chooser.value));
+    }
+    inputs.forEach(input => { input.oninput = () => update(); });
+    form.onsubmit = event => { event.preventDefault(); update(true); };
+    form.querySelector('[type="button"]').onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    choose(selected);
+    container.append(dialog);
+    dialog.showModal();
+  }
+
+  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, pageViewport, wheelZoom, svg, box, editArea});
 })();

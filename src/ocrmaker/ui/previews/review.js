@@ -6,7 +6,7 @@
 // at export; it never runs a step (ADR 0004). The queue: type the text and press Ctrl+Enter to save it and move on to the next marker; it
 // can optionally continue through the accepted reconstructions for a spot check. A resolved marker's text is
 // offered as a one-click suggestion for the markers that match it (propagation). The Poznámky tab lists
-// region notes, dragged on the scan in note mode.
+// region notes, drawn on the scan or entered as percentages.
 (function () {
   const {pageViewer, box, svg, api, apiUrl, esc, plural, toast} = window.ocrmaker;
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
@@ -160,7 +160,8 @@
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
-        box(note.bbox, {class: `review-note ${state.note && state.note.id === note.id ? "selected" : ""}`,
+        const editing = state.note?.id === note.id;
+        box(editing ? state.note.bbox : note.bbox, {class: `review-note ${editing ? "selected" : ""}`,
                         "data-select": `note:${note.id}`, "data-tip": `Poznámka: ${note.text}\nKlepnutím upravíte`}, layer);
       }
       if (state.note && !state.note.id && state.note.page === page.index) box(state.note.bbox, {class: "review-note selected"}, layer);
@@ -176,11 +177,25 @@
       if (state.tab === "text" && (!state.selected || state.selected.page === view.index)) renderText(view);
       if (state.tab === "notes" && (!state.note || state.note.page === view.index)) renderNotes(view);
     }
+    async function closeWord(selected) {
+      if (state.selected !== selected) return;
+      state.selected = null;
+      await state.viewer.redraw();
+      if (state.selected || state.tab !== "text") return;
+      // One correction may span multiple displayed words. Prefer the same word within the group.
+      const start = $('.review-text [tabindex="0"]');
+      const group = selected && selected.page === state.viewer.page()
+        ? container.querySelectorAll(`.review-text [data-target="${CSS.escape(selected.target)}"]`)
+        : [];
+      const word = group[selected?.offset] || group[0];
+      if (word && start) { start.tabIndex = -1; word.tabIndex = 0; }
+      (word || start || $('[data-tab="text"]')).focus();
+    }
     async function remove(page, target) {
+      const selected = state.selected;
       try {
         await save(page, target, "", "word");
-        state.selected = null;
-        await state.viewer.redraw();
+        await closeWord(selected);
       } catch (error) { toast(error.message); }
     }
     async function select(element, page) {
@@ -222,6 +237,17 @@
     function focusEditor(input) {
       input.focus({preventScroll: true});
       if (window.matchMedia("(max-width: 1100px)").matches) input.scrollIntoView({block: "nearest"});
+    }
+    function bindEditor(panel, input, store, cancel) {
+      panel.querySelector(".word-editor").addEventListener("keydown", event => {
+        if (event.key === "Escape") cancel();
+        if (event.target === input && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          if (!event.repeat) store();
+        }
+      });
+      panel.querySelector("[data-save]").onclick = store;
+      panel.querySelector("[data-cancel]").onclick = cancel;
     }
 
     function renderQueue() {
@@ -366,7 +392,10 @@
       const transcript = panel.querySelector(".review-text");
       transcript.onclick = event => {
         const word = event.target.closest("[data-target]");
-        if (word) openWord(view.index, word.dataset.target);
+        if (word) {
+          const group = targets.filter(el => el.dataset.target === word.dataset.target);
+          openWord(view.index, word.dataset.target, group.indexOf(word));
+        }
       };
       transcript.onkeydown = event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -391,26 +420,20 @@
       async function store() {
         try {
           await save(view.index, selected.target, input.value, "word");
-          state.selected = null;
-          await state.viewer.redraw();
+          await closeWord(selected);
         } catch (error) { toast(error.message); }
       }
-      input.addEventListener("keydown", event => {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); store(); }
-        if (event.key === "Escape") { state.selected = null; state.viewer.redraw(); }
-      });
-      panel.querySelector("[data-save]").onclick = store;
+      bindEditor(panel, input, store, () => closeWord(selected));
       const erase = panel.querySelector("[data-delete]");
       if (erase) erase.onclick = () => remove(view.index, selected.target);
-      panel.querySelector("[data-cancel]").onclick = () => { state.selected = null; state.viewer.redraw(); };
       const undo = panel.querySelector("[data-revert]");
       if (undo) undo.onclick = async () => {
-        try { await revert(view.index, correction); state.selected = null; await state.viewer.redraw(); } catch (error) { toast(error.message); }
+        try { await revert(view.index, correction); await closeWord(selected); } catch (error) { toast(error.message); }
       };
       focusEditor(input); input.select();
     }
-    async function openWord(page, target) {
-      const selected = state.selected = {page, target};
+    async function openWord(page, target, offset = 0) {
+      const selected = state.selected = {page, target, offset};
       const view = await pageView(page);
       if (selected !== state.selected) return;
       if (state.tab !== "text") showTab("text");
@@ -418,7 +441,7 @@
       if (page !== state.viewer.page()) renderText(view);
     }
 
-    // Region notes: drag a region on the scan in note mode, then write the note here.
+    // Both drawing and entering bounds open a draft. Only saving the note changes the correction layer.
     function renderNotes(view) {
       const panel = $('[data-panel="notes"]');
       const editing = state.note && state.note.page === view.index ? state.note : null;
@@ -426,33 +449,44 @@
           <div class="facts">${editing.id ? "Úprava poznámky" : "Nová poznámka k vyznačené oblasti"} · strana ${view.index + 1}</div>
           <textarea class="note-input" aria-label="Poznámka k oblasti" rows="3" placeholder="Co je na tomto místě potřeba ověřit nebo opravit?">${esc(editing.text)}</textarea>
           <div class="queue-actions">
+            <button type="button" data-area>Upravit oblast</button>
             <button type="button" data-cancel>Zrušit</button>
             ${editing.id ? `<button type="button" data-delete>Smazat</button>` : ""}
             <button type="button" class="primary push-left" data-save>Uložit <kbd>Ctrl+Enter</kbd></button>
           </div></div>`
-        : `<p class="hint">Zapněte „Poznámka k oblasti“ a tažením na skenu vyznačte oblast, ke které chcete připojit poznámku.</p>`;
+        : `<button type="button" data-area>Nová poznámka</button>
+           <p class="hint">Oblast zadejte v procentech nebo zapněte „Poznámka k oblasti“ a vyznačte ji tažením na skenu.</p>`;
       panel.innerHTML = `${editor}${view.notes.length ? `<ul class="note-list">${view.notes.map(note =>
           `<li><button type="button" class="link" data-note="${esc(note.id)}">${esc(note.text)}</button></li>`).join("")}</ul>`
         : `<p class="placeholder">Stránka ${view.index + 1} nemá žádnou poznámku.</p>`}`;
       panel.querySelectorAll("[data-note]").forEach(button => button.onclick = () =>
         openNote({...view.notes.find(note => note.id === button.dataset.note)}));
+      panel.querySelector("[data-area]").onclick = () => state.viewer.editRegion(view.index, editing?.bbox, bbox => {
+        state.sketching = false;
+        renderLegend();
+        openNote({page: view.index, text: "", ...editing, bbox});
+      });
       if (!editing) return;
       const input = panel.querySelector(".note-input");
       input.oninput = () => { editing.text = input.value; };
-      const close = async () => { state.note = null; await state.viewer.redraw(); };
+      async function close(id) {
+        if (state.note !== editing) return;
+        state.note = null;
+        await state.viewer.redraw();
+        if (state.note || state.tab !== "notes") return;
+        const button = id && panel.querySelector(`[data-note="${CSS.escape(id)}"]`);
+        (button || panel.querySelector("[data-area]"))?.focus();
+      }
       async function store() {
         try {
-          if (editing.id) await change(view.index, `/review/notes/${encodeURIComponent(editing.id)}`, "PUT", {text: input.value});
-          else await change(view.index, "/review/notes", "POST", {page: view.index, bbox: editing.bbox, text: input.value});
-          await close();
+          const body = {bbox: editing.bbox, text: input.value};
+          const {note} = editing.id
+            ? await change(view.index, `/review/notes/${encodeURIComponent(editing.id)}`, "PUT", body)
+            : await change(view.index, "/review/notes", "POST", {...body, page: view.index});
+          await close(note.id);
         } catch (error) { toast(error.message); }
       }
-      input.addEventListener("keydown", event => {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); store(); }
-        if (event.key === "Escape") close();
-      });
-      panel.querySelector("[data-save]").onclick = store;
-      panel.querySelector("[data-cancel]").onclick = close;
+      bindEditor(panel, input, store, () => close(editing.id));
       const remove = panel.querySelector("[data-delete]");
       if (remove) remove.onclick = async () => {
         try { await revert(view.index, editing); await close(); } catch (error) { toast(error.message); }

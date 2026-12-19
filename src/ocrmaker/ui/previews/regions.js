@@ -75,7 +75,6 @@
   const KIND_NAME = {article: "článek", header: "záhlaví", footer: "patička", ad: "inzerát"};
   const ROTATIONS = ["0", "90", "180", "270"];
   const NS = "http://www.w3.org/2000/svg";
-  const ZOOM_KEY = "ocrmaker.layout.zoom";
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const r2 = v => Math.round(v * 100) / 100;
@@ -83,10 +82,6 @@
   const PROBLEMS = ["problém", "problémy", "problémů"];
   const UNLOCKED = ["odemčený box", "odemčené boxy", "odemčených boxů"];
   const CANCELLED = Symbol("cancelled");
-  const store = {
-    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, value); } catch { /* private window */ } },
-  };
   const center = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
   function intersection(a, b) {
     const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]), x1 = Math.min(a[2], b[2]), y1 = Math.min(a[3], b[3]);
@@ -286,10 +281,12 @@
   const HELP = `<h3>Zkratky</h3><table>
     <tr class="sect"><td colspan="2">Pohyb</td></tr>
     <tr><td><kbd>kolečko</kbd></td><td>posun po stranách</td></tr>
+    <tr><td><kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd></td><td>přiblížit / oddálit / na šířku okna</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>kolečko</kbd></td><td>zoom ke kurzoru</td></tr>
     <tr><td><kbd>mezerník</kbd> + tažení, prostřední tlačítko</td><td>posun plochy</td></tr>
     <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>další / předchozí problém</td></tr>
     <tr class="sect"><td colspan="2">Boxy</td></tr>
+    <tr><td><kbd>B</kbd> · Oblasti</td><td>vyberte oblast na zobrazené straně nebo vytvořte novou část zadáním rozměrů. Změny potvrďte klávesou Enter, zrušte klávesou Esc.</td></tr>
     <tr><td>tažení boxu / hrany / rohu</td><td>posun / změna velikosti (bez přichycování)</td></tr>
     <tr><td><kbd>Shift</kbd> při tažení</td><td>soused uhne (hranice sloupců se posune, box se odsune); bez Shiftu je překryv jen varování</td></tr>
     <tr><td>tažení na prázdném místě</td><td>nový box: za vybraný jako další sloupec téže části, bez výběru nová část pod boxem nad ním</td></tr>
@@ -315,11 +312,14 @@
     container.innerHTML = `<div class="layed">
       <header class="le-top">
         <span class="le-summary"></span><span class="le-gap"></span>
-        <span class="le-zoombox"><button type="button" data-act="zout" title="Oddálit (Ctrl + kolečko)">−</button><button type="button" data-act="zfit" title="Celá šířka okna"></button><button type="button" data-act="zin" title="Přiblížit (Ctrl + kolečko)">+</button></span>
+        <span class="le-zoombox"><button type="button" data-act="zout" title="Oddálit (−)" aria-label="Oddálit">−</button><button type="button" data-act="zfit" title="Na šířku okna (0)" aria-label="Na šířku okna"></button><button type="button" data-act="zin" title="Přiblížit (+)" aria-label="Přiblížit">+</button></span>
+        <button type="button" data-act="whole">Celá stránka</button>
+        <button type="button" data-act="actual" title="Pixel obrazu na pixel obrazovky">1 : 1</button>
+        <button type="button" data-act="area" title="Přidat nebo upravit oblast pomocí klávesnice" aria-haspopup="dialog" aria-keyshortcuts="B">Oblasti <kbd>B</kbd></button>
         <button type="button" data-act="order" title="Zadat pořadí čtení klikáním (O)">Pořadí <kbd>O</kbd></button>
         <button type="button" data-act="process" title="Co by se poslalo AI">Zpracovat</button>
         <button type="button" data-act="approve" class="primary" title="Schválit rozvržení celého dokumentu">Schválit</button>
-        <button type="button" data-act="help" title="Zkratky (?)">?</button>
+        <button type="button" data-act="help" title="Zkratky (?)" aria-label="Nápověda ke klávesovým zkratkám">?</button>
       </header>
       <div class="le-status" hidden></div>
       <div class="le-wrap">
@@ -341,7 +341,7 @@
     let saved = [];                   // per page: the parts the server holds
     let proposalSig = [];             // per page: the signature of the AI's proposal
     let info = [];                    // per page {el, canvas, svg, img, W, H}
-    let zoom = clamp(Number(store.get(ZOOM_KEY)) || 1, 0.3, 8);
+    let viewport;
     let sel = null, hover = null, space = false, ptr = null, orderMode = null, flash = null;
     let undoStack = [], redoStack = [], problemCursor = null, arrows = true, panel = null, toastTimer = 0;
     let readOnly = !!project.running || !!srv.running, wasRunning = readOnly, approvalAccepted = false;
@@ -516,9 +516,10 @@
       if (orderMode) { endOrder(true); return; }
       if (readOnly) { hint("Probíhá zpracování, rozvržení je teď jen ke čtení."); return; }
       closePanels();
-      const page = sel ? sel.page : visiblePage();
+      const page = sel ? sel.page : viewport.page();
       orderMode = {page, clicks: [], redo: []};
       sel = null;
+      button("area").disabled = true;
       button("order").classList.add("on");
       updateOrderBar();
       renderAll();
@@ -526,6 +527,7 @@
     function endOrder(save) {
       const om = orderMode;
       orderMode = null;
+      button("area").disabled = readOnly;
       button("order").classList.remove("on");
       $(".le-orderbar").hidden = true;
       if (save && om.clicks.length) {
@@ -606,12 +608,35 @@
       });
       renderPage(sel.page);
     }
-    function createRegion(i, boxValue) {
+    function editRegion() {
+      if (readOnly || orderMode || ptr) return;
+      closePanels();
+      const i = viewport.page(), ps = S[i], lab = labels(ps.regions);
+      window.ocrmaker.editArea({
+        container: root, title: `Oblasti na straně ${pageNo(i) + 1}`, image: info[i].img.src, min: MIN,
+        areas: ps.regions.map(r => ({label: `${lab[r.id].label} · ${KIND_NAME[ps.parts[r.part].kind]}`, bbox: r.box.slice()})),
+        selected: sel?.page === i ? indexOf(ps, sel.id) : -1,
+        apply(bbox, index) {
+          if (disposed || readOnly || ps !== S[i]) return;
+          if (index < 0) createRegion(i, bbox, null);
+          else {
+            const r = ps.regions[index];
+            if (r.box.some((v, k) => v !== bbox[k]) && !commit(i, () => { r.box = bbox; })) return;
+            sel = {page: i, id: r.id};
+            renderAll();
+          }
+          scroller.focus({preventScroll: true});
+          if (sel?.page === i) scrollToGrid(i, selectedRegion().box);
+        },
+      });
+    }
+
+    function createRegion(i, boxValue, after = sel) {
       let newId = null;
       const b = boxValue.map(r2);
       commit(i, ps => {
         const id = ps.nid++;
-        const s = sel && sel.page === i ? regionOf(ps, sel.id) : null;
+        const s = after?.page === i ? regionOf(ps, after.id) : null;
         if (s) {
           ps.regions.splice(indexOf(ps, s.id) + 1, 0, {id, part: s.part, box: b, orientation: s.orientation, locked: true});
         } else {
@@ -634,45 +659,15 @@
     }
 
     // ---------------------------------------------------------------- view: sizes and zoom
-    const baseWidth = () => Math.max(300, Math.min(1000, scroller.clientWidth - 56));
-    function layoutSizes() {
-      const w = baseWidth() * zoom;
+    function layoutSizes(width, label, actual) {
       for (const [i, g] of info.entries()) {
         const p = srv.pages[i];
-        g.W = w; g.H = w * p.raster_height / p.raster_width;
+        g.W = actual ? p.raster_width : width;
+        g.H = g.W * p.raster_height / p.raster_width;
         g.canvas.style.width = `${g.W}px`; g.canvas.style.height = `${g.H}px`;
       }
-      button("zfit").textContent = `${Math.round(zoom * 100)} %`;
-    }
-    function zoomAt(newZoom, cx, cy) {
-      newZoom = clamp(newZoom, 0.3, 8);
-      if (newZoom === zoom || !info.length) return;
-      let best = null, dist = Infinity;
-      for (const g of info) {
-        const r = g.canvas.getBoundingClientRect();
-        const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
-        if (d < dist) { dist = d; best = {g, fx: (cx - r.left) / r.width, fy: clamp((cy - r.top) / r.height, 0, 1)}; }
-      }
-      zoom = newZoom;
-      store.set(ZOOM_KEY, String(Math.round(zoom * 1000) / 1000));
-      layoutSizes();
+      button("zfit").textContent = label;
       renderAll();
-      const r = best.g.canvas.getBoundingClientRect();
-      scroller.scrollLeft += r.left + best.fx * r.width - cx;
-      scroller.scrollTop += r.top + best.fy * r.height - cy;
-    }
-    function zoomCentre(factor) {
-      const r = scroller.getBoundingClientRect();
-      zoomAt(zoom * factor, r.left + r.width / 2, r.top + r.height / 2);
-    }
-    function visiblePage() {
-      const r = scroller.getBoundingClientRect(), mid = r.top + r.height / 2;
-      let best = 0, bestD = Infinity;
-      info.forEach((g, i) => {
-        const c = g.canvas.getBoundingClientRect(), d = mid < c.top ? c.top - mid : mid > c.bottom ? mid - c.bottom : 0;
-        if (d < bestD) { bestD = d; best = i; }
-      });
-      return best;
     }
     function ensureVisible(i) {
       const c = info[i].canvas.getBoundingClientRect(), r = scroller.getBoundingClientRect();
@@ -811,6 +806,7 @@
       approve.textContent = approved ? "✓ Schváleno" : "Schválit";
       approve.disabled = readOnly || approved;
       button("order").disabled = readOnly;
+      button("area").disabled = readOnly || !!orderMode;
       const status = $(".le-status");
       status.hidden = !(readOnly || approved);
       status.className = "le-status" + (readOnly ? " running" : "");
@@ -825,8 +821,8 @@
         const el = document.createElement("section");
         el.className = "le-pg";
         el.innerHTML = `<div class="le-pg-head"><b>Strana ${p.index + 1}</b><span class="pill status"></span><span class="pill warn" hidden></span><span class="pill unl" hidden></span><span class="pill notepill" hidden>✎ poznámka</span>${p.round > 1 ? `<span class="pill">kolo ${p.round}</span>` : ""}<span class="sp"></span><button type="button" class="reset" hidden title="Vrátit návrh AI pro tuto stranu">↺ návrh AI</button></div>
-          <div class="le-canvas" data-i="${i}"><img src="${esc(apiUrl(`/projects/${project.id}/pages/${p.index}/image?prepared=true`))}" alt="Strana ${p.index + 1}" draggable="false" decoding="async"><svg xmlns="${NS}"></svg></div>
-          <textarea class="le-note" rows="1" placeholder="Poznámka ke straně pro AI…" spellcheck="false"></textarea>
+          <div class="le-canvas" data-i="${i}"><img src="${esc(apiUrl(`/projects/${project.id}/pages/${p.index}/image?prepared=true`))}" alt="Strana ${p.index + 1}" draggable="false" loading="lazy" decoding="async"><svg xmlns="${NS}"></svg></div>
+          <textarea class="le-note" aria-label="Poznámka ke straně ${p.index + 1} pro AI" rows="1" placeholder="Poznámka ke straně pro AI…" spellcheck="false"></textarea>
           <div class="le-extra"></div>`;
         pagesEl.appendChild(el);
         const note = el.querySelector(".le-note");
@@ -851,15 +847,13 @@
         const canvas = el.querySelector(".le-canvas");
         return {el, canvas, svg: canvas.querySelector("svg"), img: canvas.querySelector("img"), W: 0, H: 0};
       });
-      layoutSizes();
-      renderAll();
       info.forEach((_, i) => { updateHead(i); renderNotices(i); });
       updateTop();
     }
 
     // Take a server view as the state of the editor (the first time, and after a round or an approval).
     function load(data) {
-      const left = scroller.scrollLeft, top = scroller.scrollTop;
+      viewport?.dispose();
       if (orderMode) { orderMode = null; button("order").classList.remove("on"); $(".le-orderbar").hidden = true; }
       srv = data;
       S = srv.pages.map(p => fromServer(p.parts, p.note || ""));
@@ -869,7 +863,8 @@
       approvalAccepted = false;
       closePanels();
       buildPages();
-      scroller.scrollLeft = left; scroller.scrollTop = top;
+      const rasters = srv.pages.map(p => ({width: p.raster_width, height: p.raster_height}));
+      viewport = window.ocrmaker.pageViewport(scroller, project, info.map(g => g.canvas), rasters, layoutSizes, null, 48);
     }
 
     // ---------------------------------------------------------------- hit testing (page pixel coordinates)
@@ -917,16 +912,16 @@
     }
     scroller.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });
     scroller.addEventListener("pointerdown", e => {
+      if (ptr || !e.isPrimary || e.button > 1) return;
       if (document.activeElement && document.activeElement !== document.body && !e.target.closest("textarea")) document.activeElement.blur();
-      if (e.button === 1 || (e.button === 0 && space)) {
-        ptr = {type: "pan", x: e.clientX, y: e.clientY, left: scroller.scrollLeft, top: scroller.scrollTop};
+      const canvas = e.target.closest(".le-canvas");
+      if (e.button === 1 || space || (readOnly && canvas)) {
+        ptr = {type: "pan", pointer: e.pointerId, x: e.clientX, y: e.clientY, left: scroller.scrollLeft, top: scroller.scrollTop};
         scroller.setPointerCapture(e.pointerId);
         scroller.style.cursor = "grabbing";
         e.preventDefault();
         return;
       }
-      if (e.button !== 0) return;
-      const canvas = e.target.closest(".le-canvas");
       if (!canvas || readOnly) return;
       const i = +canvas.dataset.i, {px, py, gx, gy} = local(e, i);
       if (orderMode) { orderClick(i, e, px, py); e.preventDefault(); return; }
@@ -939,16 +934,17 @@
         ptr = null;
         return;
       }
-      if (!h) { ptr = {type: "draw", page: i, sx: e.clientX, sy: e.clientY, start: [gx, gy], live: null, started: false}; return; }
+      if (!h) { ptr = {type: "draw", pointer: e.pointerId, page: i, sx: e.clientX, sy: e.clientY, start: [gx, gy], live: null, started: false}; return; }
       const prev = sel;
       sel = {page: i, id: h.id};
       if (prev && prev.page !== i) renderPage(prev.page);
-      ptr = {type: h.type, page: i, id: h.id, edges: h.edges, sx: e.clientX, sy: e.clientY, start: [gx, gy], moved: false,
+      ptr = {type: h.type, pointer: e.pointerId, page: i, id: h.id, edges: h.edges, sx: e.clientX, sy: e.clientY, start: [gx, gy], moved: false,
         before: layoutOf(ps), orig: Object.fromEntries(ps.regions.map(r => [r.id, r.box.slice()]))};
       renderPage(i);
     });
     scroller.addEventListener("pointermove", e => {
       if (ptr) {
+        if (e.pointerId !== ptr.pointer) return;
         if (ptr.type === "pan") {
           scroller.scrollLeft = ptr.left - (e.clientX - ptr.x);
           scroller.scrollTop = ptr.top - (e.clientY - ptr.y);
@@ -989,13 +985,18 @@
         if (hover) renderPage(hover.page);
       }
     });
-    const endPointer = () => {
-      if (!ptr) return;
+    const endPointer = e => {
+      if (!ptr || e.pointerId !== ptr.pointer) return;
       const p = ptr;
       ptr = null;
       scroller.style.cursor = space ? "grab" : "";
       if (p.type === "pan") return;
       const i = p.page, ps = S[i];
+      if (e.type !== "pointerup") {
+        if (p.before) restore(ps, p.before);
+        renderPage(i);
+        return;
+      }
       if (p.type === "draw") {
         if (p.started && p.live && p.live[2] - p.live[0] >= MIN && p.live[3] - p.live[1] >= MIN) createRegion(i, p.live);
         else { if (!p.started) { sel = null; renderAll(); } else renderPage(i); }
@@ -1010,8 +1011,8 @@
     };
     scroller.addEventListener("pointerup", endPointer);
     scroller.addEventListener("pointercancel", endPointer);
+    scroller.addEventListener("lostpointercapture", endPointer);
     scroller.addEventListener("pointerleave", () => { if (!ptr && hover) { const old = hover; hover = null; renderPage(old.page); } });
-    window.ocrmaker.wheelZoom(scroller, (factor, x, y) => zoomAt(zoom * factor, x, y));
     scroller.addEventListener("dragstart", e => e.preventDefault());
     scroller.addEventListener("contextmenu", e => { if (ptr) e.preventDefault(); });
 
@@ -1022,7 +1023,7 @@
       const key = p => p.page * 10000 + p.rect[1] * 5 + p.rect[0] / 1000;
       let next;
       if (!problemCursor) {
-        const vp = visiblePage();
+        const vp = viewport.page();
         next = dir > 0 ? list.find(p => p.page >= vp) || list[0] : [...list].reverse().find(p => p.page <= vp) || list[list.length - 1];
       } else {
         const c = problemCursor;
@@ -1099,10 +1100,9 @@
     // ---------------------------------------------------------------- keys and buttons
     const editing = t => t && t.matches && t.matches("textarea, input, select, [contenteditable]");
     function onKeydown(e) {
-      if (!isActive()) return;
+      if (!isActive() || document.querySelector("dialog[open]")) return;
       const t = e.target;
       if (editing(t)) { if (e.key === "Escape") t.blur(); return; }
-      if (document.querySelector("dialog[open]")) return;
       if (t.closest && t.closest("button") && (e.code === "Space" || e.key === "Enter")) return;   // the button's own key
       if (e.code === "Space") { e.preventDefault(); if (!space) { space = true; if (!ptr) scroller.style.cursor = "grab"; } return; }
       const key = e.key.toLowerCase();
@@ -1124,10 +1124,9 @@
       if (e.key === "Escape") { if (panel) closePanels(); else if (sel) { sel = null; renderAll(); } return; }
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); return; }
       if (e.key === "?") { togglePanel("help"); return; }
-      if (e.key === "+" || e.key === "=") { zoomCentre(1.25); return; }
-      if (e.key === "-") { zoomCentre(0.8); return; }
-      if (e.key === "0") { button("zfit").click(); return; }
+      viewport.zoomKey(e);
       switch (key) {
+        case "b": editRegion(); break;
         case "l": toggleLock(); break;
         case "r": rotate(e.shiftKey); break;
         case "o": startOrder(); break;
@@ -1140,21 +1139,22 @@
     const onKeyup = e => { if (e.code === "Space") { space = false; if (!ptr) scroller.style.cursor = ""; } };
     const onBlur = () => { space = false; };
     const onDocPointer = e => { if (panel && !e.target.closest(".le-panel, [data-act=process], [data-act=help]")) closePanels(); };
-    const onResize = () => { if (isActive()) { layoutSizes(); renderAll(); } };
     const onPageHide = () => { flush(); };
     window.addEventListener("keydown", onKeydown);
     window.addEventListener("keyup", onKeyup);
     window.addEventListener("blur", onBlur);
-    window.addEventListener("resize", onResize);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("pointerdown", onDocPointer, true);
 
     button("order").onclick = startOrder;
+    button("area").onclick = editRegion;
     button("process").onclick = () => togglePanel("process");
     button("help").onclick = () => togglePanel("help");
-    button("zin").onclick = () => zoomCentre(1.25);
-    button("zout").onclick = () => zoomCentre(0.8);
-    button("zfit").onclick = () => { zoom = 1; store.set(ZOOM_KEY, "1"); layoutSizes(); renderAll(); };
+    button("zin").onclick = () => viewport.zoom("in");
+    button("zout").onclick = () => viewport.zoom("out");
+    button("zfit").onclick = () => viewport.zoom("width");
+    button("whole").onclick = () => viewport.zoom("fit");
+    button("actual").onclick = () => viewport.zoom("actual");
     button("approve").onclick = () => approve();
 
     // ---------------------------------------------------------------- following the server
@@ -1199,7 +1199,7 @@
       window.removeEventListener("keydown", onKeydown);
       window.removeEventListener("keyup", onKeyup);
       window.removeEventListener("blur", onBlur);
-      window.removeEventListener("resize", onResize);
+      viewport.dispose();
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("pointerdown", onDocPointer, true);
     }

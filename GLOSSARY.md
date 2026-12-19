@@ -45,7 +45,7 @@ _Avoid_: List, column of an article
 
 **Layout region**:
 A rectangle of a page holding one column of one article (of any kind: article, header, footer, ad), read top to bottom in its orientation. A page's layout regions form one sequence in reading order; each either starts an article or continues the previous one (labels `3a`, `3b`). Each layout region is read on its own.
-_Avoid_: Block (Layout builds blocks inside a region), part, box; plain "region" (a region note's region is any dragged area)
+_Avoid_: Block (Layout builds blocks inside a region), part, box; plain "region" (a region note covers any rectangle)
 
 **Locked region**:
 A layout region the AI must keep as it is (shape, kind, article, relative order) when layout is processed again. Every region starts locked; the user unlocks only the wrong ones.
@@ -126,7 +126,7 @@ _Avoid_: Todo list, worklist
 The text of an illegible marker the user has resolved, offered for another illegible marker that matches it by partial reading or by context. Accepting it is one action and makes an ordinary manual correction.
 
 **Region note**:
-A note the user attaches to a region dragged on the page during manual review. It is kept with the manual corrections and listed in the report; it changes no text.
+A note attached to a rectangle during manual review. The user draws the rectangle on the page or enters its bounds as percentages. The report lists these notes alongside manual corrections. They do not change the text.
 
 **Manual correction**:
 A change the user makes during manual review: a word's text (typed, or an accepted propagation suggestion) or a region note. The reading order is not one: it is decided in the layout step. It is kept apart from step results and applied when the project is exported, so it never causes earlier steps to run again. Running an earlier step again discards all manual corrections. Every manual correction is also an intervention.
