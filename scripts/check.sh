@@ -19,6 +19,10 @@ if ! command -v npx >/dev/null; then
   exit 1
 fi
 
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  scripts/check-ui.sh || echo "Kontrolu Impeccable nelze dokončit. Commit pokračuje." >&2
+fi
+
 status=0
 "$uv" tool run --quiet "ruff@$RUFF_VERSION" check --quiet --select F src tests || status=1
 npx --yes --loglevel=error "@biomejs/biome@$BIOME_VERSION" lint --config-path=scripts --log-level=none src/ocrmaker/ui || status=1

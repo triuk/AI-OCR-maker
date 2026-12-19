@@ -43,7 +43,8 @@ Each module's docstring is the authority for its format and rules; this list say
   `inkgaps.py`). AI reading (ADR 0007, setting `ai_reading`): `aireading.py` (fixed model, prompt, crops), word boxes
   from the ink `inkplacement.py`. Blocks inside regions: `layout.py`. Articles and cross-page links:
   `reading_order.py`. Article structure (ADR 0008): `structure.py`, applied in step `order`; export and the Bloky
-  preview read a block's kind and join through `structure.structured_block`.
+  preview read a block's kind and join through `structure.structured_block`. Verified tables (ADR 0009)
+  combine blocks in reading order through `tables.py`, shared by review, OCR PDF and article Markdown.
 - Problem spots: `steps/problems_step.py`, `problems.py`, AI read-through `readthrough.py`, dictionaries
   `hunspell.py`. AI reconstruction: `reconstruction.py`; Web lookup: `lookup.py`; both applied by `transcription.py`.
   Manual corrections: `corrections.py`, review service `review.py`; deleting a word box in manual review corrects its
@@ -64,3 +65,8 @@ Each module's docstring is the authority for its format and rules; this list say
 - Helpers: `fakes.run_and_export`, `fakes.answer_spots`, `fakes.BrokenExport`, printed pages `tests/layout_pdfs.py`
   and `tests/pdfs.py`, printed ground truth `test_reconstruction.py::PrintedOcr`, the scripted AI reading of printed
   words `test_ai_reading.py::PrintedReading`.
+
+## GUI changes
+
+Use the project Impeccable skill for each GUI change. See AGENTS.md and docs/agents/ui-check.md for
+the review procedure and the advisory pre-commit scan.

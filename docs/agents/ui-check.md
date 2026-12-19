@@ -62,3 +62,27 @@ with sync_playwright() as p:
 - Look at the screenshot with the Read tool; print `page.inner_text(...)` or `page.inner_html(...)` when text is
   easier to check than pixels.
 - A console 404 for the favicon is expected; any `pageerror` is a defect.
+
+## Impeccable on every GUI change
+
+The [Impeccable skill](../../.agents/skills/impeccable/SKILL.md) ships with the checkout (Codex and
+Claude Code via a relative symlink). Restart an agent that was running during installation. Use
+`$impeccable audit` in Codex or `/impeccable audit` in Claude Code for a human-readable review.
+The launcher caches the engine on first use and verifies its checksum. Allow network access for that
+first download. No API key is needed for detection.
+
+```bash
+.agents/skills/impeccable/scripts/impeccable detect src/ocrmaker/ui
+.agents/skills/impeccable/scripts/impeccable detect http://127.0.0.1:8765/
+```
+
+Git does not install hooks when cloning. The normal `./setup.sh` installs the managed pre-commit
+hook. With a custom hook or an overridden `core.hooksPath`, call `scripts/check.sh` from it. On a staged change under
+`src/ocrmaker/ui/`, the hook scans that directory as staged, including local stylesheets.
+Findings (exit 2) and scan failures warn only. Ruff and Biome still enforce their usual rules.
+Use `scripts/check-ui.sh` to reproduce just the staged check. The hook runs no AI and opens no project.
+
+Upstream [pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache-2.0, npm 4.13.16.
+To update, run `npx impeccable@4.13.16 install --providers=codex --project --no-hooks -y` with
+the desired version in a temporary directory, verify the resulting version, review changes to
+`.agents/skills/impeccable`, retain the upstream license and run both checks above.
