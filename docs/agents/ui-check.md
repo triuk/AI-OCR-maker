@@ -3,6 +3,28 @@
 How to see a UI change working in the real application without a desktop browser: a copy of a project in a scratch
 library, the server alone, and a Playwright script driving the system Chromium.
 
+## Repeatable regression checks
+
+From the checkout after setup, run the browser suite with the system Chromium and a temporary Playwright dependency.
+
+```bash
+~/.local/share/ai-ocr-maker/tools/uv-0.13.6/uv run --with playwright python -m pytest -q -n 0 tests/test_ui.py
+```
+
+The tests build a disposable library under pytest's temporary directory. They use generated PDFs, scripted
+answers and a loopback server on an allocated port. No existing library or model credentials are needed.
+Without Playwright the default Python suite skips the module. The browser suite covers the following paths.
+
+- Switch projects on a narrow touch display in dark mode and keep the selected step visible.
+- Jump to the last and first pages of a 240-page PDF without loading every scan.
+- Edit a table word with the arrow keys and Enter, cancel with Esc and save with Ctrl+Enter.
+- In **Ruční kontrola → Poznámky**, create a note, change its bounds and reopen it.
+- Move between **Import** and **Rozvržení** with the same page and zoom. Press **B** for **Oblasti**,
+  select an existing region or **Nová oblast**, then enter the left and top offsets, width and height in
+  percent of the displayed page. Enter applies the rectangle and Esc cancels it. Ctrl+Z undoes a layout change.
+
+For exploratory checks with project copies, use the separate procedure below.
+
 ## 1. A scratch library with a copy of a project
 
 Never point a check at the person's library (`~/.local/share/ai-ocr-maker/library`): a check may rerun steps or
