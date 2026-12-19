@@ -65,7 +65,13 @@ def test_narrow_review_leaves_room_for_the_scan_and_project_switching(page):
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     playwright.expect(page.locator(".step.selected")).to_be_in_viewport(ratio=0.99)
     page.get_by_role("button", name="Projekty", exact=True).tap()
-    page.locator(".project-card").filter(has_text="Rozvrzeni").tap()
+    project = page.locator(".project-card").filter(has_text="Rozvrzeni")
+    # The library refreshes even during keyboard navigation.
+    with page.expect_response("**/api/projects") as refresh:
+        project.focus()
+    refresh.value.finished()
+    playwright.expect(project).to_be_focused()
+    project.tap()
     page.locator('[data-step="regions"]').tap()
     page.locator(".le-scroller").wait_for()
 
@@ -154,7 +160,40 @@ def test_layout_shares_zoom_and_page_and_accepts_keyboard_bounds(page):
     scroller.press("b")
     playwright.expect(x).to_have_value("15")
     x.press("Escape")
-    scroller.press("+")
+    scroller.press("Control+z")
+    scroller.press("b")
+    playwright.expect(x).to_have_value("12")
+    x.press("Escape")
+    # On a Czech keyboard the unshifted plus occupies the physical Digit1 key.
+    scroller.dispatch_event("keydown", {"code": "Digit1", "key": "+"})
+    playwright.expect(page.locator('[data-act="zfit"]')).to_have_text("156 %")
     page.locator('[data-step="import"]').click()
     playwright.expect(page.locator(".viewer-page")).to_have_text("Strana 2 z 2")
     playwright.expect(page.locator(".viewer-zoom")).to_have_text("156 %")
+
+
+def test_keyboard_can_add_a_column_to_a_specific_visible_page(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    page.locator('[data-step="regions"]').click()
+    stage = page.locator(".le-scroller")
+    for _ in range(6):
+        stage.press("-")
+    dialog = page.locator(".area-dialog[open]")
+    page.get_by_role("button", name="Oblasti na straně 2").press("Enter")
+    playwright.expect(dialog).to_have_accessible_name("Oblasti na straně 2")
+    page.keyboard.press("Escape")
+    first = page.get_by_role("button", name="Oblasti na straně 1")
+    first.press("Enter")
+    chooser = dialog.get_by_role("combobox")
+    chooser.select_option("0")
+    dialog.locator("input").first.press("Enter")
+    first.press("Enter")
+    chooser.select_option(label="Nový sloupec za 1a")
+    for field, value in zip(dialog.locator("input").all(), ["10", "80", "20", "10"], strict=True):
+        field.fill(value)
+    with page.expect_response(lambda response: response.request.method == "PUT") as saved:
+        dialog.locator("input").last.press("Enter")
+    assert saved.value.ok
+    first.press("Enter")
+    playwright.expect(chooser.locator("option:checked")).to_contain_text("1b")
+    playwright.expect(chooser).to_contain_text("1c")

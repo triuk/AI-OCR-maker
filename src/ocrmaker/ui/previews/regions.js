@@ -286,14 +286,14 @@
     <tr><td><kbd>mezerník</kbd> + tažení, prostřední tlačítko</td><td>posun plochy</td></tr>
     <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>další / předchozí problém</td></tr>
     <tr class="sect"><td colspan="2">Boxy</td></tr>
-    <tr><td><kbd>B</kbd> · Oblasti</td><td>vyberte oblast na zobrazené straně nebo vytvořte novou část zadáním rozměrů. Změny potvrďte klávesou Enter, zrušte klávesou Esc.</td></tr>
+    <tr><td><kbd>B</kbd> · Oblasti</td><td>Vyberte oblast nebo zadejte rozměry nové části. Enter potvrdí výběr či změny, Esc je zruší. Pro další sloupec vyberte oblast, potvrďte ji a v nabídce Oblasti zvolte Nový sloupec.</td></tr>
     <tr><td>tažení boxu / hrany / rohu</td><td>posun / změna velikosti (bez přichycování)</td></tr>
     <tr><td><kbd>Shift</kbd> při tažení</td><td>soused uhne (hranice sloupců se posune, box se odsune); bez Shiftu je překryv jen varování</td></tr>
     <tr><td>tažení na prázdném místě</td><td>nový box: za vybraný jako další sloupec téže části, bez výběru nová část pod boxem nad ním</td></tr>
     <tr><td><kbd>Del</kbd></td><td>smazat vybraný box</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>zpět / znovu (po stranách)</td></tr>
     <tr><td><kbd>L</kbd> nebo ikonka zámku</td><td>zamčeno (plná čára) / odemčeno (čárkovaně, výrazná barva); nový box je zamčený</td></tr>
-    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>článek / záhlaví / patička / inzerát</td></tr>
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>článek / záhlaví / patička / inzerát. Na české klávesnici pište číslice se Shiftem nebo na numerické klávesnici.</td></tr>
     <tr><td><kbd>R</kbd> nebo šipka na boxu</td><td>otočit o 90° (<kbd>Shift</kbd>+<kbd>R</kbd> = písmena pod sebou)</td></tr>
     <tr class="sect"><td colspan="2">Pořadí čtení</td></tr>
     <tr><td><kbd>O</kbd></td><td>režim Pořadí: klik = další část, <kbd>Shift</kbd>+klik = další sloupec téže části, <kbd>Backspace</kbd> krok zpět, <kbd>Enter</kbd>/<kbd>Esc</kbd> konec</td></tr>
@@ -346,7 +346,7 @@
     let undoStack = [], redoStack = [], problemCursor = null, arrows = true, panel = null, toastTimer = 0;
     let readOnly = !!project.running || !!srv.running, wasRunning = readOnly, approvalAccepted = false;
     let reloading = false, disposed = false;
-    const dirty = new Set(), noteDirty = new Set(), timers = {}, noteTimers = {}, chains = {};
+    const pendingParts = new Map(), noteDirty = new Set(), timers = {}, noteTimers = {}, chains = {};
     let inflight = 0;
 
     const pageNo = i => srv.pages[i].index;
@@ -418,7 +418,8 @@
       updateTop();
     }
     function scheduleSave(i) {
-      dirty.add(i);
+      // The next drag may already be changing the live boxes when the timer fires.
+      pendingParts.set(i, toServer(S[i]));
       clearTimeout(timers[i]);
       timers[i] = setTimeout(() => persist(i), SAVE_DELAY);
     }
@@ -436,9 +437,11 @@
     async function saveNow(i) {
       inflight++;
       try {
-        if (dirty.delete(i)) {
+        const parts = pendingParts.get(i);
+        if (parts) {
+          pendingParts.delete(i);
           try {
-            const view = await put(`/pages/${pageNo(i)}`, {parts: toServer(S[i])});
+            const view = await put(`/pages/${pageNo(i)}`, {parts});
             saved[i] = view.parts;
             savedView(i, view);
           } catch (e) {
@@ -463,15 +466,17 @@
     // The server did not take the page's layout: show what it holds.
     function revertPage(i) {
       if (disposed) return;
+      pendingParts.delete(i);
+      if (ptr?.page === i) ptr = null;
       S[i] = fromServer(saved[i], S[i].note);
       if (sel && sel.page === i) sel = null;
       renderPage(i); updateHead(i); updateTop();
     }
     async function flush() {
-      for (const i of new Set([...dirty, ...noteDirty])) persist(i);
+      for (const i of new Set([...pendingParts.keys(), ...noteDirty])) persist(i);
       await Promise.all(Object.values(chains));
     }
-    const busy = () => dirty.size > 0 || noteDirty.size > 0 || inflight > 0;
+    const busy = () => pendingParts.size > 0 || noteDirty.size > 0 || inflight > 0;
 
     // ---------------------------------------------------------------- undo (per page snapshots)
     function commit(i, mutate) {
@@ -519,7 +524,7 @@
       const page = sel ? sel.page : viewport.page();
       orderMode = {page, clicks: [], redo: []};
       sel = null;
-      button("area").disabled = true;
+      updateAreaButtons();
       button("order").classList.add("on");
       updateOrderBar();
       renderAll();
@@ -527,7 +532,7 @@
     function endOrder(save) {
       const om = orderMode;
       orderMode = null;
-      button("area").disabled = readOnly;
+      updateAreaButtons();
       button("order").classList.remove("on");
       $(".le-orderbar").hidden = true;
       if (save && om.clicks.length) {
@@ -608,17 +613,25 @@
       });
       renderPage(sel.page);
     }
-    function editRegion() {
+    function updateAreaButtons() {
+      for (const control of root.querySelectorAll('[data-act="area"], .le-page-area')) {
+        control.disabled = readOnly || !!orderMode;
+      }
+    }
+    function editRegion(i = viewport.page()) {
       if (readOnly || orderMode || ptr) return;
       closePanels();
-      const i = viewport.page(), ps = S[i], lab = labels(ps.regions);
+      const ps = S[i], lab = labels(ps.regions);
+      const selected = sel?.page === i ? indexOf(ps, sel.id) : -1;
+      const areas = ps.regions.map(r => ({label: `${lab[r.id].label} · ${KIND_NAME[ps.parts[r.part].kind]}`, bbox: r.box.slice()}));
+      if (selected >= 0) areas.push({label: `Nový sloupec za ${lab[sel.id].label}`});
       window.ocrmaker.editArea({
         container: root, title: `Oblasti na straně ${pageNo(i) + 1}`, image: info[i].img.src, min: MIN,
-        areas: ps.regions.map(r => ({label: `${lab[r.id].label} · ${KIND_NAME[ps.parts[r.part].kind]}`, bbox: r.box.slice()})),
-        selected: sel?.page === i ? indexOf(ps, sel.id) : -1,
+        areas, selected,
         apply(bbox, index) {
           if (disposed || readOnly || ps !== S[i]) return;
           if (index < 0) createRegion(i, bbox, null);
+          else if (index === ps.regions.length) createRegion(i, bbox);
           else {
             const r = ps.regions[index];
             if (r.box.some((v, k) => v !== bbox[k]) && !commit(i, () => { r.box = bbox; })) return;
@@ -806,7 +819,7 @@
       approve.textContent = approved ? "✓ Schváleno" : "Schválit";
       approve.disabled = readOnly || approved;
       button("order").disabled = readOnly;
-      button("area").disabled = readOnly || !!orderMode;
+      updateAreaButtons();
       const status = $(".le-status");
       status.hidden = !(readOnly || approved);
       status.className = "le-status" + (readOnly ? " running" : "");
@@ -820,11 +833,14 @@
       info = srv.pages.map((p, i) => {
         const el = document.createElement("section");
         el.className = "le-pg";
-        el.innerHTML = `<div class="le-pg-head"><b>Strana ${p.index + 1}</b><span class="pill status"></span><span class="pill warn" hidden></span><span class="pill unl" hidden></span><span class="pill notepill" hidden>✎ poznámka</span>${p.round > 1 ? `<span class="pill">kolo ${p.round}</span>` : ""}<span class="sp"></span><button type="button" class="reset" hidden title="Vrátit návrh AI pro tuto stranu">↺ návrh AI</button></div>
+        el.innerHTML = `<div class="le-pg-head"><b>Strana ${p.index + 1}</b><span class="pill status"></span><span class="pill warn" hidden></span><span class="pill unl" hidden></span><span class="pill notepill" hidden>✎ poznámka</span>${p.round > 1 ? `<span class="pill">kolo ${p.round}</span>` : ""}<span class="sp"></span>
+          <button type="button" class="le-page-area" aria-haspopup="dialog" aria-label="Oblasti na straně ${p.index + 1}">Oblasti</button>
+          <button type="button" class="reset" hidden title="Vrátit návrh AI pro tuto stranu">↺ návrh AI</button></div>
           <div class="le-canvas" data-i="${i}"><img src="${esc(apiUrl(`/projects/${project.id}/pages/${p.index}/image?prepared=true`))}" alt="Strana ${p.index + 1}" draggable="false" loading="lazy" decoding="async"><svg xmlns="${NS}"></svg></div>
           <textarea class="le-note" aria-label="Poznámka ke straně ${p.index + 1} pro AI" rows="1" placeholder="Poznámka ke straně pro AI…" spellcheck="false"></textarea>
           <div class="le-extra"></div>`;
         pagesEl.appendChild(el);
+        el.querySelector(".le-page-area").onclick = () => editRegion(i);
         const note = el.querySelector(".le-note");
         note.value = S[i].note;
         const grow = () => { note.style.height = "auto"; note.style.height = `${note.scrollHeight + 2}px`; note.classList.toggle("filled", !!note.value.trim()); };
@@ -863,8 +879,10 @@
       approvalAccepted = false;
       closePanels();
       buildPages();
-      const rasters = srv.pages.map(p => ({width: p.raster_width, height: p.raster_height}));
-      viewport = window.ocrmaker.pageViewport(scroller, project, info.map(g => g.canvas), rasters, layoutSizes, null, 48);
+      const views = srv.pages.map((p, i) => ({
+        canvas: info[i].canvas, raster: {width: p.raster_width, height: p.raster_height},
+      }));
+      viewport = window.ocrmaker.pageViewport(scroller, project, views, layoutSizes, {margin: 48});
     }
 
     // ---------------------------------------------------------------- hit testing (page pixel coordinates)
@@ -1105,6 +1123,7 @@
       if (editing(t)) { if (e.key === "Escape") t.blur(); return; }
       if (t.closest && t.closest("button") && (e.code === "Space" || e.key === "Enter")) return;   // the button's own key
       if (e.code === "Space") { e.preventDefault(); if (!space) { space = true; if (!ptr) scroller.style.cursor = "grab"; } return; }
+      if (ptr) return; // Do not commit the preview of an unfinished drag via another shortcut.
       const key = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
         if (key === "z") { e.preventDefault(); undoRedo(e.shiftKey); }
@@ -1117,10 +1136,11 @@
         else if (key === "o") endOrder(true);
         return;
       }
-      const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
       if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); moveInOrder(e.key === "ArrowUp" ? -1 : 1); return; }
       if (e.altKey) return;
-      if (digit && !e.shiftKey) { setKind(KIND_KEYS[+digit[1] - 1]); return; }
+      // Czech Digit1 produces + without Shift. Use the typed digit and keep the old ě, š, č shortcuts.
+      const digit = /^[1-4]$/.test(key) ? Number(key) : ({"ě": 2, "š": 3, "č": 4})[key];
+      if (digit) { setKind(KIND_KEYS[digit - 1]); return; }
       if (e.key === "Escape") { if (panel) closePanels(); else if (sel) { sel = null; renderAll(); } return; }
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); return; }
       if (e.key === "?") { togglePanel("help"); return; }
@@ -1147,7 +1167,7 @@
     document.addEventListener("pointerdown", onDocPointer, true);
 
     button("order").onclick = startOrder;
-    button("area").onclick = editRegion;
+    button("area").onclick = () => editRegion();
     button("process").onclick = () => togglePanel("process");
     button("help").onclick = () => togglePanel("help");
     button("zin").onclick = () => viewport.zoom("in");

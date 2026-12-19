@@ -46,7 +46,8 @@
 
   // Both the preview and the layout editor keep the centre in page fractions. Their headers, gaps
   // and viewport sizes differ. Each slot is positioned relative to its own scrolling stage.
-  function pageViewport(stage, project, slots, rasters, layout, change, margin = 24) {
+  function pageViewport(stage, project, views, layout, {change, margin = 24} = {}) {
+    const slots = views.map(view => view.canvas);
     const saved = remembered[project.id];
     let zoom = saved?.zoom ?? 1, mode = saved ? saved.mode : "width";
     const baseWidth = () => Math.max(100, Math.min(1000, stage.clientWidth - margin));
@@ -80,7 +81,7 @@
                Math.min(slots.length - 1, at(stage.scrollTop + stage.clientHeight) + 1));
     }
     function size(i) {
-      const {width, height} = rasters[i];
+      const {width, height} = views[i].raster;
       const base = baseWidth();
       if (mode === "width") zoom = 1;
       if (mode === "fit") zoom = Math.min(1, (stage.clientHeight - 24) * width / height / base);
@@ -89,7 +90,7 @@
     }
     function zoomAt(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2, how = null) {
       const anchor = point(x, y);
-      if (mode === "actual") zoom = rasters[anchor.index].width / baseWidth();
+      if (mode === "actual") zoom = views[anchor.index].raster.width / baseWidth();
       mode = how;
       zoom = Math.min(8, Math.max(0.3, zoom * factor));
       size(anchor.index);
@@ -255,7 +256,8 @@
       viewport.update();
       return redraw();
     }
-    const viewport = pageViewport(stage, project, slots, pages.map(p => p.raster), layout, update);
+    const views = pages.map((page, i) => ({canvas: slots[i], raster: page.raster}));
+    const viewport = pageViewport(stage, project, views, layout, {change: update});
     container.querySelectorAll("[data-act]").forEach(button => button.onclick = () => viewport.zoom(button.dataset.act));
     stage.onkeydown = viewport.zoomKey;
 

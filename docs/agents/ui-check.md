@@ -15,13 +15,17 @@ The tests build a disposable library under pytest's temporary directory. They us
 answers and a loopback server on an allocated port. No existing library or model credentials are needed.
 Without Playwright the default Python suite skips the module. The browser suite covers the following paths.
 
-- Switch projects on a narrow touch display in dark mode and keep the selected step visible.
+- Switch projects on a narrow touch display in dark mode, keep the selected step visible and retain
+  keyboard focus when the project list refreshes.
 - Jump to the last and first pages of a 240-page PDF without loading every scan.
 - Edit a table word with the arrow keys and Enter, cancel with Esc and save with Ctrl+Enter.
 - In **Ruční kontrola → Poznámky**, create a note, change its bounds and reopen it.
 - Move between **Import** and **Rozvržení** with the same page and zoom. Press **B** for **Oblasti**,
   select an existing region or **Nová oblast**, then enter the left and top offsets, width and height in
   percent of the displayed page. Enter applies the rectangle and Esc cancels it. Ctrl+Z undoes a layout change.
+  A Czech keyboard's unshifted **+** on the top row zooms in. Use the actual digits 1–4 to change the kind.
+- Use **Oblasti** beside a page number to target that page at low zoom. To add a column to the same part,
+  select an existing region and confirm with Enter. Open **Oblasti** again and choose **Nový sloupec za…**.
 
 For exploratory checks with project copies, use the separate procedure below.
 

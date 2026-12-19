@@ -466,7 +466,6 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 4
 .area-preview { position: relative; margin: 12px auto; max-width: 100%; outline: 1px solid var(--line); }
 .area-preview img { display: block; width: 100%; }
 .area-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.area-preview .viewer-sketch { vector-effect: non-scaling-stroke; }
 .area-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .area-fields label { margin: 0; }
 .area-fields input { font-variant-numeric: tabular-nums; }
@@ -484,6 +483,8 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 4
   .le-top { padding: 4px; gap: 4px; }
   .le-top button { padding-inline: 6px; }
   .le-top button kbd { display: none; }
+  .le-pg-head { flex-wrap: wrap; max-width: calc(100vw - 100px); }
+  .le-pg-head button { min-height: 44px; }
 }
 @media (max-width: 425px) {
   .viewer-toolbar { display: grid; grid-template-columns: 1fr auto; }
