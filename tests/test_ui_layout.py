@@ -12,6 +12,32 @@ def open_layout(page):
     return stage
 
 
+def test_layout_shortcuts_stay_in_the_editor_and_work_after_pointer_selection(page):
+    stage = open_layout(page)
+    page.locator("#newProject").press("b")
+    expect(page.locator(".area-dialog[open]")).to_have_count(0)
+    stage.locator(".le-canvas").first.click(position={"x": 620, "y": 185})
+    page.keyboard.press("b")
+    expect(page.get_by_role("dialog", name="Oblasti na straně 1")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(stage).to_be_focused()
+
+
+def test_narrow_order_controls_leave_the_scan_uncovered(page):
+    stage = open_layout(page)
+    page.set_viewport_size({"width": 320, "height": 620})
+    stage.press("o")
+    toolbar = page.locator(".le-orderbar")
+    expect(toolbar).to_be_visible()
+    bar = toolbar.bounding_box()
+    scan = stage.bounding_box()
+    assert bar["y"] + bar["height"] <= scan["y"]
+    assert scan["height"] >= 200
+    assert toolbar.evaluate("el => el.scrollWidth <= el.clientWidth")
+    toolbar.get_by_role("button", name="Zahodit").tap()
+    expect(stage).to_be_focused()
+
+
 def test_rejected_note_prevents_leaving_until_corrected(page):
     stage = open_layout(page)
     note = stage.locator(".le-note").first

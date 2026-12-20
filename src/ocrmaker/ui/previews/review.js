@@ -1,7 +1,7 @@
 "use strict";
 // Manual review: the scan with a switchable overlay (layout, reading order, confidence) on one side; the
 // queue of illegible markers (then the doubtful readings kept as read) and the page's text on the other. Any word can be clicked, on the scan or in
-// the text, and corrected, or deleted with the × on its box when it is no text (part of a picture read as
+// the text, and corrected, or deleted in the word editor when it is no text (part of a picture read as
 // letters); a deleted word keeps a dashed box that puts it back. A manual correction is saved at once and applied
 // at export; it never runs a step (ADR 0004). The queue: type the text and press Ctrl+Enter to save it and move on to the next marker; it
 // can optionally continue through the accepted reconstructions for a spot check. A resolved marker's text is
@@ -196,20 +196,9 @@
         }
       }
     }
-    // The × at the top right corner of the selected word's box: deletes the word (it is no text).
-    function deleteButton(layer, bbox, target) {
-      const [x0, y0, x1, y1] = bbox;
-      const r = Math.max(3, Math.min(9, (y1 - y0) * 0.45));
-      const g = svg("g", {class: "review-delete", "data-select": `delete:${target}`,
-                          "data-tip": "Smazat slovo: tady žádný text není (např. část obrázku)"}, layer);
-      svg("circle", {cx: x1, cy: y0, r}, g);
-      const d = r * 0.45;
-      svg("path", {d: `M${x1 - d} ${y0 - d}L${x1 + d} ${y0 + d}M${x1 + d} ${y0 - d}L${x1 - d} ${y0 + d}`}, g);
-    }
     function draw(layer, overlay, page) {
       drawMode(layer, overlay.mode, overlay.view, page);
       const selected = state.selected && state.selected.page === page.index ? state.selected.target : null;
-      const chosen = [];
       for (const word of pageWords(overlay.view)) {
         const cls = ["review-word", word.origin === "marker" ? "review-marker" : "", word.origin === "doubtful" ? "review-doubtful" : "",
                      word.deleted ? "review-deleted" : word.origin === "manual" ? "review-manual" : "",
@@ -217,11 +206,6 @@
         const tip = word.deleted ? `Smazáno ručně (původně ${quoted(word.previous)})\nKlepnutím vrátíte nebo opravíte`
           : `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`;
         box(word.bbox, {class: cls.join(" "), "data-select": word.target, "data-tip": tip}, layer);
-        if (selected === word.target && !word.deleted) chosen.push(word.bbox);
-      }
-      if (chosen.length) {
-        deleteButton(layer, [Math.min(...chosen.map(b => b[0])), Math.min(...chosen.map(b => b[1])),
-                             Math.max(...chosen.map(b => b[2])), Math.max(...chosen.map(b => b[3]))], selected);
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
@@ -289,7 +273,6 @@
     }
     async function select(element, page) {
       const target = element.getAttribute("data-select");
-      if (target.startsWith("delete:")) return remove(page.index, target.slice("delete:".length));
       if (!target.startsWith("note:")) return openWord(page.index, target);
       const note = (await pageView(page.index)).notes.find(item => `note:${item.id}` === target);
       if (note) openNote({...note});
@@ -338,9 +321,11 @@
       input.focus({preventScroll: true});
       if (previous) input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
       else if (input.matches("input")) input.select();
-      if (window.matchMedia("(max-width: 1100px), (max-height: 650px)").matches) {
-        (input.closest(".word-editor") || input).scrollIntoView({block: "nearest"});
-      }
+      revealEditor(input);
+    }
+    function revealEditor(input) {
+      const editor = input.closest(".word-editor, .queue-item");
+      (editor && editor.offsetHeight <= window.innerHeight ? editor : input).scrollIntoView({block: "nearest"});
     }
     function bindEditor(panel, input, store, cancel) {
       panel.querySelector(".word-editor").addEventListener("keydown", event => {
@@ -382,7 +367,8 @@
       const reasons = (item.signals || []).map(signal => REASONS[signal]).filter(Boolean).join(", ");
       panel.innerHTML = `${filter}<div class="queue-nav">${items.map((entry, index) =>
           `<button type="button" class="queue-chip ${entry.kind === "marker" ? "" : esc(entry.kind)} ${entry.correction ? "corrected" : ""} ${entry.suggestion ? "suggested" : ""} ${index === state.position ? "selected" : ""}"
-             data-item="${index}" title="Strana ${entry.page + 1}: ${esc(entry.correction || entry.kind === "reconstruction" ? entry.text : quoted(entry.hint))}${entry.suggestion ? ` · návrh ${esc(quoted(entry.suggestion.text))}` : ""}">${index + 1}</button>`).join("")}</div>
+             data-item="${index}" aria-current="${index === state.position}" tabindex="${index === state.position ? 0 : -1}"
+             title="Strana ${entry.page + 1}: ${esc(entry.correction || entry.kind === "reconstruction" ? entry.text : quoted(entry.hint))}${entry.suggestion ? ` · návrh ${esc(quoted(entry.suggestion.text))}` : ""}">${index + 1}</button>`).join("")}</div>
         <div class="queue-item">
           <div class="facts">${checking ? `Přijatá rekonstrukce ${state.position - markers - doubtful + 1} z ${items.length - markers - doubtful}` : item.kind === "doubtful" ? `Pochybné čtení ${state.position - markers + 1} z ${doubtful} (ponecháno, jak bylo přečteno)` : `Značka ${state.position + 1} z ${markers}`} · strana ${item.page + 1}${correction ? " · opraveno" : ""}</div>
           <img class="queue-crop" alt="Výřez skenu s vyznačeným místem" src="${esc(apiUrl(`${base}/review/pages/${item.page}/crop/${encodeURIComponent(item.id)}`))}">
@@ -442,12 +428,29 @@
       if (suggestion) panel.querySelector("[data-accept]").onclick = accept;
       bindFilter();
       panel.querySelectorAll("[data-step]").forEach(button => button.onclick = () => goTo(state.position + Number(button.dataset.step)));
-      panel.querySelectorAll("[data-item]").forEach(button => button.onclick = () => goTo(Number(button.dataset.item)));
+      const nav = panel.querySelector(".queue-nav");
+      const chips = nav.querySelectorAll("[data-item]");
+      const active = chips[state.position];
+      nav.scrollLeft = active.getBoundingClientRect().left - nav.getBoundingClientRect().left
+        - (nav.clientWidth - active.offsetWidth) / 2;
+      chips.forEach((button, index) => {
+        button.onclick = () => goTo(index);
+        button.onkeydown = event => {
+          const next = {Home: 0, End: chips.length - 1, ArrowLeft: index - 1, ArrowRight: index + 1}[event.key];
+          if (!chips[next]) return;
+          event.preventDefault();
+          chips[next].focus();
+        };
+      });
       const use = panel.querySelector('[data-use="candidate"]');
       if (use) use.onclick = () => { input.value = item.candidate; input.oninput(); input.focus({preventScroll: true}); };
       const undo = panel.querySelector("[data-revert]");
       if (undo) undo.onclick = () => commitQueue(() => revert(item.page, correction), false);
       focusEditor(input);
+      // The crop can acquire its height only after the image has loaded.
+      panel.querySelector(".queue-crop").onload = () => {
+        if (input.matches(":focus")) revealEditor(input);
+      };
     }
     async function goTo(position) {
       state.position = Math.min(Math.max(position, 0), Math.max(state.queue.items.length - 1, 0));
@@ -670,7 +673,7 @@
     if (current()) await state.viewer.show(current().page, current().bbox);
     // On short windows the project and workflow controls can fill the whole screen.
     const stage = $(".review-viewer .viewer-stage");
-    if (container.isConnected && stage.getBoundingClientRect().top > window.innerHeight - 160) {
+    if (container.isConnected && !$(".queue-input:focus") && stage.getBoundingClientRect().top > window.innerHeight - 160) {
       stage.scrollIntoView({block: "nearest"});
       if (document.activeElement?.dataset.step === "review") stage.focus({preventScroll: true});
     }

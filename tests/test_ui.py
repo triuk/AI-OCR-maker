@@ -2,6 +2,84 @@
 from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
 
 
+def test_narrow_settings_fields_fit_and_dialog_returns_focus_after_refresh(page):
+    page.set_viewport_size({"width": 320, "height": 620})
+    page.locator("#toggleProjects").tap()
+    settings = page.locator('.selected [data-tool="settings"]')
+    settings.press("Enter")
+    dialog = page.get_by_role("dialog", name="Nastavení projektu")
+    playwright.expect(dialog).to_be_visible()
+    fields = dialog.locator(".field-row label")
+    assert fields.evaluate_all("labels => labels.every(el => el.scrollWidth <= el.clientWidth)")
+    assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
+    unreadable = dialog.locator("#settingsUnreadable")
+    unreadable.fill("98")
+    dialog.locator("#settingsDoubtful").fill("17")
+    assert "nečitelného" in unreadable.evaluate("field => field.validationMessage")
+    unreadable.fill("10")
+    assert unreadable.evaluate("field => field.checkValidity()")
+    with page.expect_response("**/api/projects") as refresh:
+        pass
+    refresh.value.finished()
+    page.keyboard.press("Escape")
+    playwright.expect(settings).to_be_focused()
+
+
+def test_invalid_pdf_keeps_the_error_and_name_in_the_open_dialog(page):
+    page.locator("#newProject").click()
+    dialog = page.get_by_role("dialog", name="Nový projekt")
+    dialog.locator("#newName").fill("Pracovní název")
+    dialog.locator("#newSource").set_input_files({"name": "bad.pdf", "mimeType": "application/pdf", "buffer": b"bad"})
+    dialog.locator("#newSubmit").click()
+    playwright.expect(dialog.get_by_role("alert")).to_contain_text("čitelné PDF")
+    playwright.expect(dialog.locator("#newName")).to_have_value("Pracovní název")
+    page.keyboard.press("Escape")
+    page.locator("#newProject").click()
+    playwright.expect(dialog.locator('[role="alert"]')).to_be_hidden()
+
+
+def test_project_opens_at_approval_or_export_and_steps_scroll(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    playwright.expect(page.locator("#projectState")).to_contain_text("Čeká na schválení")
+    playwright.expect(page.locator(".le-scroller")).to_be_visible()
+    playwright.expect(page.locator("#exportButton")).to_be_disabled()
+    playwright.expect(page.locator("#runButton")).to_be_hidden()
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    playwright.expect(page.locator(".outputs")).to_be_visible()
+    playwright.expect(page.locator("#exportButton")).to_be_enabled()
+    playwright.expect(page.locator("#nextSteps")).to_be_hidden()
+    page.set_viewport_size({"width": 390, "height": 844})
+    last = page.locator('.step[data-step="export"]')
+    playwright.expect(last).to_be_in_viewport(ratio=0.99)
+    page.locator("#prevSteps").tap()
+    playwright.expect(last).not_to_be_in_viewport()
+    page.locator("#nextSteps").tap()
+    playwright.expect(last).to_be_in_viewport(ratio=0.99)
+
+
+def test_escape_cancels_rerun_and_returns_to_the_fresh_read_button(page):
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    page.locator('[data-step="ocr"]').click()
+    page.route("**/steps/ocr/rerun", lambda route: route.fulfill(json={"corrections": 1}))
+    trigger = page.locator("[data-fresh-rerun]")
+    trigger.press("Enter")
+    playwright.expect(page.locator("[data-rerun-cancel]")).to_be_focused()
+    page.keyboard.press("Escape")
+    playwright.expect(page.locator("#rerunConfirm")).to_be_hidden()
+    playwright.expect(trigger).to_be_focused()
+
+
+def test_landscape_review_keeps_the_transcript_usable(page):
+    open_review(page)
+    page.set_viewport_size({"width": 640, "height": 320})
+    playwright.expect(page.locator('.step[aria-current="step"]')).to_have_attribute("data-step", "review")
+    word = page.locator(".review-table [data-target]").first
+    word.focus()
+    playwright.expect(word).to_be_in_viewport(ratio=0.99)
+    word.press("Enter")
+    playwright.expect(page.locator(".word-input")).to_be_focused()
+
+
 def test_narrow_review_leaves_room_for_the_scan_and_project_switching(page):
     open_review(page)
     page.emulate_media(color_scheme="dark")

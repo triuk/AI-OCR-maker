@@ -228,17 +228,19 @@
   const hueOf = ordinal => (ordinal * 137.5 + 15) % 360;
   // Use the nearest empty margin before covering any print. Occupied rectangles include
   // other labels so even at small zoom neighbouring columns don't share a control.
-  function marginY(x, width, top, bottom, height, occupied) {
-    for (const y of [top - 22, bottom + 5]) {
-      if (y < 0 || y + 17 > height) continue;
-      const rect = [x, y, x + width, y + 17];
+  function marginY(x, width, top, bottom, height, occupied, size = 17) {
+    for (const y of [top - size - 5, bottom + 5]) {
+      if (y < 0 || y + size > height) continue;
+      const rect = [x, y, x + width, y + size];
       if (occupied.some(other => intersection(rect, other))) continue;
       occupied.push(rect);
       return y;
     }
     return null;
   }
-  const within = (t, px, py) => px >= t.x && px <= t.x + t.s && py >= t.y && py <= t.y + t.s;
+  // Keep the 16px icon artwork small, but reserve a full pointer target in the margin.
+  const TOOL_SIZE = 24, TOOL_STEP = TOOL_SIZE + 2;
+  const within = (t, px, py) => px >= t.x && px < t.x + TOOL_SIZE && py >= t.y && py < t.y + TOOL_SIZE;
 
   function orientIcon(o, x, y) {
     const cx = x + 8, cy = y + 8;
@@ -298,8 +300,10 @@
         <button type="button" data-act="whole">Celá stránka</button>
         <button type="button" data-act="actual" title="Pixel obrazu na pixel obrazovky">1 : 1</button>
         <button type="button" data-act="clean" aria-pressed="false" aria-keyshortcuts="S" title="Zobrazit samotný sken bez oblastí (S)">Čistý sken</button>
-        <button type="button" data-act="area" title="Přidat nebo upravit oblast pomocí klávesnice" aria-haspopup="dialog" aria-keyshortcuts="B">Oblasti <kbd>B</kbd></button>
-        <button type="button" data-act="order" title="Zadat pořadí čtení klikáním (O)">Pořadí <kbd>O</kbd></button>
+        <span class="le-edit">
+          <button type="button" data-act="area" title="Přidat nebo upravit oblast pomocí klávesnice" aria-haspopup="dialog" aria-keyshortcuts="B">Oblasti <kbd>B</kbd></button>
+          <button type="button" data-act="order" aria-pressed="false" title="Zadat pořadí čtení klikáním (O)">Pořadí <kbd>O</kbd></button>
+        </span>
         <span class="le-actions">
           <button type="button" data-act="process" aria-haspopup="dialog" title="Zkontrolovat výběr stran před odesláním">Výběr pro AI</button>
           <button type="button" data-act="approve" class="primary" title="Schválit rozvržení celého dokumentu"></button>
@@ -313,8 +317,15 @@
         <button type="button" data-act="retry">Uložit znovu</button>
         <button type="button" data-act="revert">Zahodit změnu</button>
       </div>
+      <div class="le-orderbar" hidden>
+        <b role="status"></b>
+        <span class="instructions">Kliknutím vyberete další část, se Shiftem další sloupec téže části. Zpět Ctrl+Z, znovu Ctrl+Shift+Z.</span>
+        <span class="controls">
+          <button type="button" data-act="done" class="primary">Hotovo <kbd>Enter</kbd></button>
+          <button type="button" data-act="discard">Zahodit <kbd>Esc</kbd></button>
+        </span>
+      </div>
       <div class="le-wrap">
-        <div class="le-orderbar" hidden></div>
         <div class="le-scroller" tabindex="0" role="region" aria-label="Rozvržení dokumentu"><div class="le-pages"></div></div>
         <div class="le-process le-panel" role="dialog" aria-label="Výběr pro AI" hidden></div>
         <div class="le-help le-panel" role="dialog" aria-label="Zkratky" tabindex="-1" hidden></div>
@@ -567,16 +578,17 @@
       orderMode = {page, clicks: [], redo: []};
       sel = null;
       updateAreaButtons();
-      button("order").classList.add("on");
       updateOrderBar();
+      scroller.focus({preventScroll: true});
+      $(".le-orderbar").scrollIntoView({block: "nearest"});
       renderAll();
     }
     function endOrder(save) {
       const om = orderMode;
       orderMode = null;
       updateAreaButtons();
-      button("order").classList.remove("on");
-      $(".le-orderbar").hidden = true;
+      updateOrderBar();
+      scroller.focus({preventScroll: true});
       if (save && om.clicks.length) {
         if (commit(om.page, ps => { const o = applyOrder(ps, om.clicks); ps.regions = o.regions; ps.parts = o.parts; ps.pnid = o.pnid; })) {
           hint(`Pořadí strany ${pageNo(om.page) + 1} změněno.`);
@@ -586,10 +598,13 @@
     }
     const cancelOrder = () => endOrder(false);
     function updateOrderBar() {
-      const bar = $(".le-orderbar"), n = S[orderMode.page].regions.length;
-      bar.hidden = false;
-      bar.innerHTML = `<b>Pořadí strany ${pageNo(orderMode.page) + 1}</b><span>vybráno ${orderMode.clicks.length} z ${n} · klik = další část · Shift+klik = další sloupec téže části · Backspace / Ctrl+Z = krok zpět, Ctrl+Shift+Z = znovu</span>
-        <button type="button" data-act="done">Hotovo <kbd>Enter</kbd></button><button type="button" data-act="discard">Zahodit <kbd>Esc</kbd></button>`;
+      const bar = $(".le-orderbar");
+      bar.hidden = !orderMode;
+      button("order").setAttribute("aria-pressed", String(!!orderMode));
+      button("order").classList.toggle("on", !!orderMode);
+      if (orderMode) {
+        bar.querySelector("b").textContent = `Pořadí strany ${pageNo(orderMode.page) + 1} · vybráno ${orderMode.clicks.length} z ${S[orderMode.page].regions.length}`;
+      }
     }
     $(".le-orderbar").addEventListener("click", e => {
       const act = e.target.closest("button")?.dataset.act;
@@ -786,7 +801,7 @@
       const lab = labels(v.regions), om = orderMode && orderMode.page === i ? orderMode : null;
       const clicked = om ? new Set(om.clicks.map(c => c.id)) : null;
       let out = `<defs><pattern id="hat${i}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="9" fill="rgba(220,30,30,.6)"/></pattern>
-        <pattern id="unk${i}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="3" height="9" fill="rgba(60,60,60,.35)"/></pattern></defs>`;
+        <pattern id="unk${i}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="2" height="9" fill="rgba(60,60,60,.18)"/></pattern></defs>`;
       const px = b => [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy];
       const selRegion = !om && sel && sel.page === i ? v.regions.find(r => r.id === sel.id) : null;
 
@@ -839,34 +854,31 @@
       for (const r of v.regions) {
         const [x0, y0, x1, y1] = px(r.box), hue = hueOf(lab[r.id].ordinal), part = v.parts[r.part], isSel = selRegion === r;
         const first = v.regions.find(x => x.part === r.part) === r;
-        const label = lab[r.id].label + (first && part.cont && lab[r.id].ordinal > 1 ? " ↪" : "");
+        // Keep order feedback in the margin badge, clear of the printed lines.
+        const unplaced = om && !clicked.has(r.id);
+        const label = lab[r.id].label + (first && part.cont && lab[r.id].ordinal > 1 ? " ↪" : "") + (unplaced ? " ?" : "");
         const bw = label.length * 7.4 + 10;
         const name = part.kind === "article" ? "" : KIND_NAME[part.kind];
         const kw = name ? name.length * 6.2 + 10 : 0;
         const x = clamp(x0 + 3, 0, W - bw - kw - 3);
         const y = marginY(x, bw + kw + 3, y0, y1, H, occupied) ?? Math.min(y0 + 3, H - 17);
-        out += `<g pointer-events="none" transform="translate(${x},${y})"><rect width="${bw}" height="17" rx="5" fill="hsl(${hue},62%,34%)"/>
+        out += `<g pointer-events="none" transform="translate(${x},${y})"><rect width="${bw}" height="17" rx="5" fill="${unplaced ? "#495057" : `hsl(${hue},62%,27%)`}"/>
           <text x="5" y="12.5" fill="#fff">${esc(label)}</text>`;
         if (name) {
           out += `<rect x="${bw + 3}" width="${kw}" height="17" rx="5" fill="#2b2b2b"/><text x="${bw + 8}" y="12" fill="#fff" style="font-size:11px;font-weight:500">${name}</text>`;
         }
         out += `</g>`;
-        const right = clamp(x1 - 19, 20, W - 17);
-        const free = om || readOnly ? null : marginY(right - 19, 35, y0, y1, H, occupied);
+        const right = clamp(x1 - TOOL_SIZE, TOOL_STEP, W - TOOL_SIZE);
+        const free = om || readOnly ? null : marginY(right - TOOL_STEP, TOOL_STEP + TOOL_SIZE, y0, y1, H, occupied, TOOL_SIZE);
         if (!om && !readOnly && (free != null || isSel)) {
-          const row = free ?? clamp(y1 - 21, 1, H - 17);
-          const t = {lock: {x: right, y: row, s: 16}, orient: {x: right - 19, y: row, s: 16}};
+          const row = free ?? clamp(y1 - TOOL_SIZE - 3, 0, H - TOOL_SIZE);
+          const t = {lock: {x: right, y: row}, orient: {x: right - TOOL_STEP, y: row}};
           g.tools.set(r.id, t);
-          for (const [key, icon] of [["lock", lockIcon(r.locked, t.lock.x, t.lock.y)], ["orient", orientIcon(r.orientation, t.orient.x, t.orient.y)]]) {
-            const q = t[key];
-            out += `<rect x="${q.x - 1}" y="${q.y - 1}" width="${q.s + 2}" height="${q.s + 2}" rx="4" fill="rgba(255,255,255,.92)" stroke="hsl(${hue},62%,34%)" stroke-width="1"><title>${key === "lock" ? (r.locked ? "Zamčeno – AI oblast nezmění (L)" : "Odemčeno – AI oblast smí upravit (L)") : "Orientace textu: " + (r.orientation === "stacked" ? "písmena pod sebou" : "otočit o " + r.orientation + "° po směru hodin, aby se četl (R)")}</title></rect>${icon}`;
+          for (const key of ["lock", "orient"]) {
+            const inset = (TOOL_SIZE - 16) / 2, x = t[key].x + inset, y = row + inset;
+            const icon = key === "lock" ? lockIcon(r.locked, x, y) : orientIcon(r.orientation, x, y);
+            out += `<rect x="${x - 1}" y="${y - 1}" width="18" height="18" rx="4" fill="rgba(255,255,255,.92)" stroke="hsl(${hue},62%,34%)" stroke-width="1"><title>${key === "lock" ? (r.locked ? "Zamčeno – AI oblast nezmění (L)" : "Odemčeno – AI oblast smí upravit (L)") : "Orientace textu: " + (r.orientation === "stacked" ? "písmena pod sebou" : "otočit o " + r.orientation + "° po směru hodin, aby se četl (R)")}</title></rect>${icon}`;
           }
-        }
-        if (om) {
-          const [cx, cy] = center([x0, y0, x1, y1]);
-          out += clicked.has(r.id)
-            ? `<text x="${cx}" y="${cy + 10}" text-anchor="middle" fill="hsl(${hue},62%,30%)" stroke="#fff" stroke-width="4" paint-order="stroke" style="font-size:30px;font-weight:700">${esc(lab[r.id].label)}</text>`
-            : `<text x="${cx}" y="${cy + 10}" text-anchor="middle" fill="#444" stroke="#fff" stroke-width="4" paint-order="stroke" style="font-size:26px;font-weight:700">?</text>`;
         }
         if (isSel) {
           const hs = [[x0, y0], [(x0 + x1) / 2, y0], [x1, y0], [x1, (y0 + y1) / 2], [x1, y1], [(x0 + x1) / 2, y1], [x0, y1], [x0, (y0 + y1) / 2]];
@@ -972,7 +984,7 @@
     // Take a server view as the state of the editor (the first time, and after a round or an approval).
     function load(data) {
       viewport?.dispose();
-      if (orderMode) { orderMode = null; button("order").classList.remove("on"); $(".le-orderbar").hidden = true; }
+      if (orderMode) { orderMode = null; updateOrderBar(); }
       srv = data;
       S = srv.pages.map(p => fromServer(p.parts, p.note || ""));
       proposalSig = srv.pages.map(p => signature(fromServer(p.proposal, "", true)));
@@ -1032,8 +1044,8 @@
     scroller.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });
     scroller.addEventListener("pointerdown", e => {
       if (ptr || !e.isPrimary || e.button > 1) return;
-      if (document.activeElement && document.activeElement !== document.body && !e.target.closest("textarea")) document.activeElement.blur();
       const canvas = e.target.closest(".le-canvas");
+      if (canvas) scroller.focus({preventScroll: true});
       if (e.button === 1 || space || ((readOnly || clean) && canvas)) {
         ptr = {type: "pan", pointer: e.pointerId, x: e.clientX, y: e.clientY, left: scroller.scrollLeft, top: scroller.scrollTop};
         scroller.setPointerCapture(e.pointerId);
@@ -1047,10 +1059,7 @@
       const h = hitTest(i, px, py), ps = S[i];
       scroller.setPointerCapture(e.pointerId);
       if (h && (h.type === "lock" || h.type === "orient")) {
-        sel = {page: i, id: h.id};
-        if (h.type === "lock") toggleLock(); else rotate(e.shiftKey);
-        renderAll();
-        ptr = null;
+        ptr = {type: "tool", pointer: e.pointerId, page: i, id: h.id, tool: h.type, target: info[i].tools.get(h.id)[h.type]};
         return;
       }
       if (!h) { ptr = {type: "draw", pointer: e.pointerId, page: i, sx: e.clientX, sy: e.clientY, start: [gx, gy], live: null, started: false}; return; }
@@ -1069,7 +1078,11 @@
           scroller.scrollTop = ptr.top - (e.clientY - ptr.y);
           return;
         }
-        const i = ptr.page, {gx, gy} = local(e, i), ps = S[i];
+        const i = ptr.page, {gx, gy, px, py} = local(e, i), ps = S[i];
+        if (ptr.type === "tool") {
+          if (!within(ptr.target, px, py)) ptr.cancelled = true;
+          return;
+        }
         if (ptr.type === "draw") {
           if (!ptr.started && Math.hypot(e.clientX - ptr.sx, e.clientY - ptr.sy) < SLOP) return;
           ptr.started = true;
@@ -1114,6 +1127,15 @@
       if (e.type !== "pointerup") {
         if (p.before) restore(ps, p.before);
         renderPage(i);
+        return;
+      }
+      if (p.type === "tool") {
+        if (p.cancelled || !mounted.has(i) || readOnly || clean || orderMode) return;
+        const {px, py} = local(e, i), h = hitTest(i, px, py);
+        if (h?.type !== p.tool || h.id !== p.id) return;
+        sel = {page: i, id: p.id};
+        if (p.tool === "lock") toggleLock(); else rotate(e.shiftKey);
+        renderAll();
         return;
       }
       if (p.type === "draw") {
@@ -1241,7 +1263,7 @@
         }
         return;
       }
-      if (editing(t)) { if (e.key === "Escape") t.blur(); return; }
+      if (editing(t)) { if (e.key === "Escape") scroller.focus({preventScroll: true}); return; }
       if (t.closest && t.closest("button") && (e.code === "Space" || e.key === "Enter")) return;   // the button's own key
       if (e.code === "Space") { e.preventDefault(); if (!space) { space = true; if (!ptr) scroller.style.cursor = "grab"; } return; }
       if (ptr) return; // Do not commit the preview of an unfinished drag via another shortcut.
@@ -1290,7 +1312,7 @@
     const onBeforeUnload = e => {
       if (hasPending()) { e.preventDefault(); e.returnValue = true; }
     };
-    window.addEventListener("keydown", onKeydown);
+    root.addEventListener("keydown", onKeydown);
     window.addEventListener("keyup", onKeyup);
     window.addEventListener("blur", onBlur);
     window.addEventListener("pagehide", onPageHide);
@@ -1352,7 +1374,7 @@
       flush();
       disposed = true;
       for (const t of [...Object.values(timers), ...Object.values(noteTimers), toastTimer]) clearTimeout(t);
-      window.removeEventListener("keydown", onKeydown);
+      root.removeEventListener("keydown", onKeydown);
       window.removeEventListener("keyup", onKeyup);
       window.removeEventListener("blur", onBlur);
       viewport.dispose();

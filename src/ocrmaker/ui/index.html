@@ -33,7 +33,7 @@
       <header class="project-header">
         <div>
           <h1 id="projectName"></h1>
-          <div class="meta"><span id="projectState" class="badge"></span><span id="projectMeta"></span></div>
+          <div class="meta"><span id="projectState" class="badge" role="status"></span><span id="projectMeta"></span></div>
         </div>
         <div class="actions">
           <button id="exportButton">Exportovat</button>
@@ -42,21 +42,28 @@
         </div>
       </header>
       <section class="workflow" aria-label="Pracovní postup">
+        <button id="prevSteps" hidden aria-label="Předchozí kroky" aria-controls="steps">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8L10 13"/></svg>
+        </button>
         <ol id="steps" class="steps"></ol>
+        <button id="nextSteps" hidden aria-label="Další kroky" aria-controls="steps">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3L11 8L6 13"/></svg>
+        </button>
       </section>
-      <div id="projectError" class="notice error" hidden></div>
+      <div id="projectError" class="notice error" role="alert" hidden><span id="errorMessage"></span><button id="errorAction" class="primary notice-action" hidden></button></div>
       <div id="rerunConfirm" class="notice rerun-confirm" role="alertdialog" aria-label="Potvrzení opakování kroku" hidden></div>
-      <section id="stepPreview" class="step-preview" aria-live="polite"></section>
+      <section id="stepPreview" class="step-preview" aria-label="Náhled kroku"></section>
     </section>
   </main>
 
-  <dialog id="newDialog">
+  <dialog id="newDialog" aria-labelledby="newTitle">
     <form id="newForm" method="dialog">
-      <h2>Nový projekt</h2>
+      <h2 id="newTitle">Nový projekt</h2>
       <label>Zdrojové PDF<input id="newSource" name="source" type="file" accept="application/pdf,.pdf" required></label>
       <label>Název projektu<input id="newName" name="name" placeholder="Podle názvu souboru"></label>
       <label>Jazyk dokumentu<select id="newLanguage" name="language"></select></label>
       <p class="hint">Aplikace si zdrojové PDF zkopíruje do projektu; původní soubor nikdy nemění.</p>
+      <div class="notice error" role="alert" hidden></div>
       <div class="dialog-actions">
         <button type="button" data-close>Zrušit</button>
         <button id="newSubmit" class="primary" type="submit">Vytvořit projekt</button>
@@ -64,9 +71,9 @@
     </form>
   </dialog>
 
-  <dialog id="settingsDialog">
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <form id="settingsForm" method="dialog">
-      <h2>Nastavení projektu</h2>
+      <h2 id="settingsTitle">Nastavení projektu</h2>
       <label>Jazyk dokumentu<select id="settingsLanguage" name="language"></select></label>
       <fieldset class="ai-settings">
         <legend>AI</legend>
@@ -84,22 +91,22 @@
       <fieldset class="ai-settings">
         <legend>Detekce problémů</legend>
         <div class="field-row">
-          <label>Nečitelné slovo pod důvěrou (%)<input id="settingsUnreadable" type="number" min="0" max="100" step="1"></label>
-          <label>Pochybné čtení pod důvěrou (%)<input id="settingsDoubtful" type="number" min="0" max="100" step="1"></label>
+          <label>Nečitelné slovo pod důvěrou (%)<input id="settingsUnreadable" type="number" required min="0" max="100" step="1"></label>
+          <label>Pochybné čtení pod důvěrou (%)<input id="settingsDoubtful" type="number" required min="0" max="100" step="1"></label>
         </div>
         <label>Slovník projektu (jedno slovo na řádek)<textarea id="settingsDictionary" rows="4" spellcheck="false"></textarea></label>
         <p class="hint">Slova ze slovníku projektu se nehlásí jako chybějící ve slovníku. Změna se projeví po novém spuštění kroku.</p>
       </fieldset>
       <fieldset class="ai-settings">
         <legend>AI rekonstrukce</legend>
-        <label>Přijmout rekonstrukci od důvěry AI (%)<input id="settingsReconstruction" type="number" min="0" max="100" step="1"></label>
+        <label>Přijmout rekonstrukci od důvěry AI (%)<input id="settingsReconstruction" type="number" required min="0" max="100" step="1"></label>
         <p class="hint">Při nižší jistotě zůstane místo nevyřešené: nečitelné slovo dostane značku <span data-marker></span>, pochybné čtení zůstane, jak ho přečetlo OCR. Návrh AI zůstane jako nápověda pro ruční kontrolu.</p>
       </fieldset>
       <fieldset class="ai-settings">
         <legend>Čtení textu</legend>
         <label class="check"><input id="settingsAiReading" type="checkbox"> Číst text oblastí pomocí AI</label>
         <p class="hint">Každou oblast rozvržení přečte AI (<span id="settingsAiReadingModel"></span>) a rámečky slov se najdou v tisku. Lokální OCR oblasti čte dál, ale jen jako míru úplnosti. Vypnuté: text je z lokálního OCR jako dřív.</p>
-        <label>Souběžná AI čtení<input id="settingsAiParallel" type="number" min="1" step="1"></label>
+        <label>Souběžná AI čtení<input id="settingsAiParallel" type="number" required min="1" step="1"></label>
         <p class="hint">Kolik oblastí čte AI najednou (1 až 12). Víc je rychlejší; při narážení na limity předplatného ubrat. Oblast, jejíž výřez se od minulého čtení nezměnil, se znovu nečte.</p>
       </fieldset>
       <fieldset class="ai-settings">
@@ -112,6 +119,7 @@
         <label class="check"><input id="settingsWebLookup" type="checkbox"> Dohledávat nevyřešená místa na webu</label>
         <p class="hint">Krátké cílené dotazy (jména, místa, názvy, čísla) přes webové vyhledávání zvoleného poskytovatele AI. Vypnuté: nevyřešená místa zůstanou, jak jsou (značka <span data-marker></span>, nebo pochybné čtení z OCR).</p>
       </fieldset>
+      <div class="notice error" role="alert" hidden></div>
       <div class="dialog-actions">
         <button id="deleteProject" type="button" class="danger push-left">Smazat projekt</button>
         <button type="button" data-close>Zrušit</button>
@@ -120,8 +128,8 @@
     </form>
   </dialog>
 
-  <dialog id="diagnosticsDialog" class="wide-dialog">
-    <h2>Diagnostika běhů</h2>
+  <dialog id="diagnosticsDialog" aria-labelledby="diagnosticsTitle" class="wide-dialog">
+    <h2 id="diagnosticsTitle">Diagnostika běhů</h2>
     <div id="diagnosticsBody" class="diagnostics"></div>
     <div class="dialog-actions"><button type="button" data-close>Zavřít</button></div>
   </dialog>

@@ -148,6 +148,25 @@ def test_queue_drafts_survive_navigation_and_protect_unfinished_work(page):
     playwright.expect(editor).to_have_value("Rozpracováno")
 
 
+def test_long_queue_keeps_current_chip_and_correction_visible(page):
+    open_review(page)
+    page.set_viewport_size({"width": 1280, "height": 720})
+    targets = page.locator(".review-table [data-target]").evaluate_all("words => words.map(w => w.dataset.target)")
+    items = [{"id": targets[i % len(targets)], "kind": "marker", "page": 0, "hint": "", "text": "[NEČITELNÉ]",
+              "context": {}, "bbox": [40, 40, 60, 54]} for i in range(90)]
+    page.route("**/review/queue*", lambda route: route.fulfill(json={"items": items, "counts": {"markers": 90, "remaining": 90}}))
+    page.get_by_role("tab", name="Fronta").click()
+    page.locator("[data-reconstructions]").check()
+    chips = page.locator(".queue-chip")
+    chips.first.press("End")
+    playwright.expect(chips.last).to_be_focused()
+    page.keyboard.press("Enter")
+    playwright.expect(chips.last).to_have_attribute("aria-current", "true")
+    page.locator(".queue-item img").evaluate("img => img.decode()")
+    playwright.expect(chips.last).to_be_in_viewport(ratio=0.99)
+    playwright.expect(page.locator(".queue-input")).to_be_in_viewport(ratio=0.99)
+
+
 def test_review_note_guard_covers_replacement_and_pending_save(page):
     open_review(page)
     page.get_by_role("tab", name="Poznámky").click()

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-20T14:10:26Z",
+  "generatedAt": "2026-12-20T17:58:46.751Z",
   "title": "Design System: AI-OCR-maker",
   "extensions": {
     "colorMeta": {
@@ -169,6 +169,21 @@
           "oklch(95% 0.0015 241.7)"
         ]
       },
+      "field-edge": {
+        "role": "neutral",
+        "displayName": "Field border",
+        "canonical": "#798893",
+        "tonalRamp": [
+          "oklch(15% 0.0085 239.7)",
+          "oklch(26% 0.0140 239.7)",
+          "oklch(38% 0.0186 239.7)",
+          "oklch(50% 0.0242 239.7)",
+          "oklch(62% 0.0242 239.7)",
+          "oklch(74% 0.0186 239.7)",
+          "oklch(86% 0.0106 239.7)",
+          "oklch(95% 0.0048 239.7)"
+        ]
+      },
       "chip": {
         "role": "neutral",
         "displayName": "Gray badge and viewer surround",
@@ -287,6 +302,21 @@
           "oklch(74% 0.0867 251.9)",
           "oklch(86% 0.0495 251.9)",
           "oklch(95% 0.0225 251.9)"
+        ]
+      },
+      "running-text": {
+        "role": "semantic",
+        "displayName": "Running status text",
+        "canonical": "#346ca6",
+        "tonalRamp": [
+          "oklch(15% 0.0383 251.4)",
+          "oklch(26% 0.0635 251.4)",
+          "oklch(38% 0.0843 251.4)",
+          "oklch(50% 0.1094 251.4)",
+          "oklch(62% 0.1094 251.4)",
+          "oklch(74% 0.0843 251.4)",
+          "oklch(86% 0.0482 251.4)",
+          "oklch(95% 0.0219 251.4)"
         ]
       },
       "running-bg": {
@@ -424,6 +454,21 @@
           "oklch(95% 0.0050 230.0)"
         ]
       },
+      "dark-field-edge": {
+        "role": "neutral",
+        "displayName": "Dark theme field border",
+        "canonical": "#70858f",
+        "tonalRamp": [
+          "oklch(15% 0.0100 228.2)",
+          "oklch(26% 0.0166 228.2)",
+          "oklch(38% 0.0221 228.2)",
+          "oklch(50% 0.0287 228.2)",
+          "oklch(62% 0.0287 228.2)",
+          "oklch(74% 0.0221 228.2)",
+          "oklch(86% 0.0126 228.2)",
+          "oklch(95% 0.0057 228.2)"
+        ]
+      },
       "dark-chip": {
         "role": "neutral",
         "displayName": "Dark badge and viewer surround",
@@ -496,6 +541,11 @@
         "name": "suggested-queue-item",
         "value": "inset 0 -3px 0 #e67700",
         "purpose": "Marks a queue item with a propagation suggestion when it is unselected."
+      },
+      {
+        "name": "current-step-focus",
+        "value": "inset 0 0 0 2px var(--focus-ring)",
+        "purpose": "Distinguishes keyboard focus from selection on the current workflow step."
       }
     ],
     "motion": [
@@ -512,7 +562,7 @@
       {
         "name": "layout-location",
         "value": "le-flash 1.4s ease-out 1",
-        "purpose": "Briefly highlights a located region."
+        "purpose": "Highlights a located region. Reduced motion keeps the outline static."
       }
     ],
     "breakpoints": [
@@ -535,6 +585,10 @@
       {
         "name": "compact-landscape-min-width",
         "value": "580px"
+      },
+      {
+        "name": "settings-stack-max-width",
+        "value": "540px"
       },
       {
         "name": "viewer-grid-max-width",
@@ -561,15 +615,15 @@
       "refersTo": "button-primary",
       "description": "Starts processing or advances the workflow.",
       "html": "<button type=\"button\" class=\"ds-button-primary\">Spustit</button>",
-      "css": ".ds-button-primary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-button-primary:is(:hover,:active):enabled { background: var(--accent-hover,#066c77); }\n.ds-button-primary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-primary:disabled { opacity: .45; cursor: not-allowed; }"
+      "css": ".ds-button-primary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-button-primary:is(:hover,:active):enabled { background: var(--accent-hover,#066c77); }\n.ds-button-primary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-primary:disabled { opacity: .45; cursor: not-allowed; }\n@media (prefers-reduced-motion: reduce) { .ds-button-primary { transition: none; } }"
     },
     {
       "name": "Secondary action",
       "kind": "button",
       "refersTo": "button-secondary",
       "description": "Offers a neutral action beside the primary action.",
-      "html": "<button type=\"button\" class=\"ds-button-secondary\">Exportovat</button>",
-      "css": ".ds-button-secondary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s;  }\n.ds-button-secondary:is(:hover,:active):enabled { background: var(--hover,#f0f4f5); }\n.ds-button-secondary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-secondary:disabled { opacity: .45; cursor: not-allowed; }"
+      "html": "<button type=\"button\" class=\"ds-button-secondary\">Zrušit</button>",
+      "css": ".ds-button-secondary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s;  }\n.ds-button-secondary:is(:hover,:active):enabled { background: var(--hover,#f0f4f5); }\n.ds-button-secondary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-secondary:disabled { opacity: .45; cursor: not-allowed; }\n@media (prefers-reduced-motion: reduce) { .ds-button-secondary { transition: none; } }"
     },
     {
       "name": "Destructive action",
@@ -577,7 +631,7 @@
       "refersTo": "button-danger",
       "description": "Marks a consequential operation in a dialog.",
       "html": "<button type=\"button\" class=\"ds-button-danger\">Smazat projekt</button>",
-      "css": ".ds-button-danger { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; color: var(--error,#ab3535); border-color: var(--error-border,#efcaca); }\n.ds-button-danger:is(:hover,:active):enabled { background: var(--error-light,#fff0ef); }\n.ds-button-danger:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-danger:disabled { opacity: .45; cursor: not-allowed; }"
+      "css": ".ds-button-danger { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; color: var(--error,#ab3535); border-color: var(--error-border,#efcaca); }\n.ds-button-danger:is(:hover,:active):enabled { background: var(--error-light,#fff0ef); }\n.ds-button-danger:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-danger:disabled { opacity: .45; cursor: not-allowed; }\n@media (prefers-reduced-motion: reduce) { .ds-button-danger { transition: none; } }"
     },
     {
       "name": "Project name field",
@@ -585,23 +639,23 @@
       "refersTo": "text-input",
       "description": "Places a persistent Czech label above the field.",
       "html": "<label class=\"ds-field-label\">Název projektu<input class=\"ds-text-input\" placeholder=\"Podle názvu souboru\"></label>",
-      "css": ".ds-field-label { display: block; font: 14px system-ui, sans-serif; font-weight: 600; color: var(--ink,#172a34); }\n.ds-text-input { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--line,#e0e5e9); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); margin-top: 7px; }\n.ds-text-input:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }"
+      "css": ".ds-field-label { display: block; font: 14px system-ui, sans-serif; font-weight: 600; color: var(--ink,#172a34); }\n.ds-text-input { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--field-edge,#798893); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); margin-top: 7px; }\n.ds-text-input:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-text-input::placeholder { color: var(--muted,#526370); opacity: 1; }"
     },
     {
       "name": "Selected project",
       "kind": "card",
       "refersTo": "project-card-selected",
       "description": "Shows project metadata and a progress meter in the sidebar.",
-      "html": "<button type=\"button\" class=\"ds-project-card\"><span class=\"ds-project-name\">Obecní zpravodaj</span><span class=\"ds-project-detail\"><span>Rozpracováno</span><span>2 strany</span></span><span class=\"ds-project-bar\"><span></span></span></button>",
-      "css": ".ds-project-card { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); display: block; width: 100%; text-align: left; padding: 12px; }\n.ds-project-card:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-project-name { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ds-project-detail { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted,#526370); }\n.ds-project-bar { display: block; margin-top: 8px; height: 3px; border-radius: 3px; overflow: hidden; background: var(--chip,#e9edf0); }\n.ds-project-bar span { display: block; width: 38%; height: 100%; background: var(--accent,#087f8c); }"
+      "html": "<button type=\"button\" class=\"ds-project-card\" aria-current=\"true\"><span class=\"ds-project-name\">Obecní zpravodaj</span><span class=\"ds-project-detail\"><span>Rozpracováno</span><span>2 strany</span></span><span class=\"ds-project-bar\"><span></span></span></button>",
+      "css": ".ds-project-card { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); display: block; width: 100%; text-align: left; padding: 12px; }\n.ds-project-card:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: -3px; }\n.ds-project-name { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ds-project-detail { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted,#526370); }\n.ds-project-bar { display: block; margin-top: 8px; height: 3px; border-radius: 3px; overflow: hidden; background: var(--chip,#e9edf0); }\n.ds-project-bar span { display: block; width: 38%; height: 100%; background: var(--accent,#087f8c); }\n@media (prefers-reduced-motion: reduce) { .ds-project-card { transition: none; } }"
     },
     {
       "name": "Completed workflow step",
       "kind": "nav",
       "refersTo": "workflow-step-done",
       "description": "Combines an ordinal, step title, and readable status.",
-      "html": "<button type=\"button\" class=\"ds-workflow-step\"><span class=\"ds-step-number\">10</span><span class=\"ds-step-label\">Ruční kontrola</span><span class=\"ds-step-state\">✓ Hotovo</span></button>",
-      "css": ".ds-workflow-step { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; border-color: transparent; background: var(--accent-light,#e4f3f3); min-width: 92px; border-radius: 9px; padding: 9px 4px; display: flex; flex-direction: column; gap: 4px; text-align: left; }\n.ds-workflow-step:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-step-number { font-size: 11px; font-weight: 700; color: var(--muted,#526370); }\n.ds-step-label { font-size: 12px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }\n.ds-step-state { font-size: 11px; color: var(--accent-strong,#076672); }"
+      "html": "<button type=\"button\" class=\"ds-workflow-step\" aria-current=\"step\"><span class=\"ds-step-number\">10</span><span class=\"ds-step-label\">Ruční kontrola</span><span class=\"ds-step-state\">✓ Hotovo</span></button>",
+      "css": ".ds-workflow-step { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; border-color: transparent; background: var(--accent-light,#e4f3f3); min-width: 92px; border-radius: 9px; padding: 9px 4px; display: flex; flex-direction: column; gap: 4px; text-align: left; }\n.ds-workflow-step[aria-current=\"step\"] { outline: 2px solid var(--accent,#087f8c); outline-offset: 1px; }\n.ds-workflow-step:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring,#076672); }\n.ds-step-number { font-size: 11px; font-weight: 700; color: var(--muted,#526370); }\n.ds-step-label { font-size: 12px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }\n.ds-step-state { font-size: 11px; color: var(--accent-strong,#076672); }\n@media (prefers-reduced-motion: reduce) { .ds-workflow-step { transition: none; } }"
     },
     {
       "name": "Exported status badge",
@@ -617,15 +671,15 @@
       "refersTo": "review-tab-selected",
       "description": "Keeps the review queue, transcription, and notes in reach.",
       "html": "<div class=\"ds-review-tabs\" role=\"tablist\" aria-label=\"Ruční kontrola\"><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Fronta</button><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"true\">Text stránky</button><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Poznámky</button></div>",
-      "css": ".ds-review-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line,#e0e5e9); }\n.ds-review-tab { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-review-tab:is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-review-tab[aria-selected=\"true\"] { background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); font-weight: 600; }\n.ds-review-tab:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }"
+      "css": ".ds-review-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line,#e0e5e9); }\n.ds-review-tab { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-review-tab:is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-review-tab[aria-selected=\"true\"] { background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); font-weight: 600; }\n.ds-review-tab:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n@media (prefers-reduced-motion: reduce) { .ds-review-tab { transition: none; } }"
     },
     {
       "name": "Word editor",
       "kind": "custom",
       "refersTo": "word-editor",
       "description": "Places the selected wording and save action in a pale teal panel.",
-      "html": "<div class=\"ds-word-editor\"><input class=\"ds-word-field\" aria-label=\"Opravené slovo\" value=\"zpravodaj\" spellcheck=\"false\" autocomplete=\"off\"><div class=\"ds-word-actions\"><button type=\"button\" class=\"ds-word-cancel\">Zrušit</button><button type=\"button\" class=\"ds-word-save\">Uložit <kbd>Ctrl+Enter</kbd></button></div></div>",
-      "css": ".ds-word-editor { font: 14px system-ui, sans-serif; color: var(--ink,#172a34); border: 1px solid var(--accent-border,#bce0e2); background: var(--accent-light,#e4f3f3); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }\n.ds-word-field { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--line,#e0e5e9); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); }\n.ds-word-field:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }\n.ds-word-actions button { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-word-actions button:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions .ds-word-save { margin-left: auto; margin-right: 0; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-word-actions .ds-word-save:is(:hover,:active) { background: var(--accent-hover,#066c77); }\n.ds-word-cancel:is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-word-actions kbd { font: inherit; font-size: 11px; opacity: .75; margin-left: 4px; }"
+      "html": "<div class=\"ds-word-editor\"><input class=\"ds-word-field\" aria-label=\"Opravené slovo\" value=\"zpravodaj\" spellcheck=\"false\" autocomplete=\"off\"><div class=\"ds-word-actions\"><button type=\"button\" class=\"ds-word-cancel\">Zrušit</button><button type=\"button\" class=\"ds-word-delete\">Smazat slovo</button><button type=\"button\" class=\"ds-word-save\">Uložit <kbd>Ctrl+Enter</kbd></button></div></div>",
+      "css": ".ds-word-editor { font: 14px system-ui, sans-serif; color: var(--ink,#172a34); border: 1px solid var(--accent-border,#bce0e2); background: var(--accent-light,#e4f3f3); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }\n.ds-word-field { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--field-edge,#798893); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); }\n.ds-word-field:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }\n.ds-word-actions button { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-word-actions button:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions .ds-word-save { margin-left: auto; margin-right: 0; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-word-actions .ds-word-save:is(:hover,:active) { background: var(--accent-hover,#066c77); }\n.ds-word-actions :is(.ds-word-cancel,.ds-word-delete):is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-word-actions kbd { font: inherit; font-size: 11px; margin-left: 4px; }\n@media (prefers-reduced-motion: reduce) { .ds-word-actions button { transition: none; } }"
     }
   ],
   "narrative": {

@@ -60,7 +60,16 @@ async function api(path, method = "GET", body) {
   }
   return response.json();
 }
-async function act(fn) { try { await fn(); } catch (e) { toast(e.message); } }
+async function act(fn, dialog) {
+  const error = dialog?.querySelector('[role="alert"]');
+  if (error) error.hidden = true;
+  try { await fn(); } catch (e) {
+    if (!dialog?.open || !error) return toast(e.message);
+    error.textContent = e.message;
+    error.hidden = false;
+    error.scrollIntoView({block: "nearest"});
+  }
+}
 // Editors can finish pending writes or veto navigation before the preview is disposed.
 let livePreview = null;
 async function canLeavePreview() {
@@ -80,6 +89,7 @@ function current() { return projects.find(p => p.id === currentId) || null; }
 function projectStatus(p) {
   if (p.running) return {cls: "running", label: "Zpracovává se"};
   if (p.steps.some(s => s.state === "failed")) return {cls: "failed", label: "Selhalo"};
+  if (p.steps.some(s => layoutWaiting(p, s))) return {cls: "waiting", label: "Čeká na schválení rozvržení"};
   const exported = p.steps.find(s => s.id === "export");
   if (exported && ["done", "warning"].includes(exported.state)) return {cls: "done", label: "Exportováno"};
   if (p.steps.some(s => s.state !== "pending")) return {cls: "", label: "Rozpracováno"};
@@ -90,12 +100,14 @@ function finishedShare(p) {
   return implemented.length ? implemented.filter(s => ["done", "warning"].includes(s.state)).length / implemented.length : 0;
 }
 
+// Polling must leave unchanged controls in place, including the opener of a modal.
+let projectMarkup = "", stepMarkup = "";
 function renderProjects() {
   const focused = $("projects").contains(document.activeElement) ? document.activeElement.dataset : null;
   const term = $("projectSearch").value.trim().toLowerCase();
   const visible = projects.filter(p => p.name.toLowerCase().includes(term));
   $("projectCount").textContent = projects.length;
-  $("projects").innerHTML = visible.map(p => {
+  const markup = visible.map(p => {
     const status = projectStatus(p);
     return `<div class="project-item ${p.id === currentId ? "selected" : ""}">
       <button class="project-card ${p.id === currentId ? "selected" : ""}" data-project="${esc(p.id)}" aria-current="${p.id === currentId}">
@@ -107,6 +119,8 @@ function renderProjects() {
         <button class="card-tool" data-tool="settings" data-for="${esc(p.id)}" title="Nastavení projektu" aria-label="Nastavení projektu ${esc(p.name)}">⚙</button>
       </div></div>`;
   }).join("") || `<p class="hint" style="padding:0 7px">${projects.length ? "Žádný projekt neodpovídá hledání." : "Zatím žádné projekty."}</p>`;
+  if (projectMarkup === markup) return;
+  $("projects").innerHTML = projectMarkup = markup;
   $("projects").querySelectorAll("[data-project]").forEach(card => card.onclick = () => act(async () => {
     if (!await selectProject(card.dataset.project)) return;
     if ($("toggleProjects").offsetWidth) {
@@ -133,26 +147,34 @@ function renderWorkspace() {
   const status = projectStatus(p);
   const language = (choices.language || []).find(c => c.id === p.settings.language);
   $("projectName").textContent = p.name;
-  $("projectState").textContent = status.label;
+  if ($("projectState").textContent !== status.label) $("projectState").textContent = status.label;
   $("projectState").className = "badge " + status.cls;
   $("projectMeta").textContent = `${p.source.file_name} · ${p.source.pages} ${plural(p.source.pages, "strana", "strany", "stran")} · ${language ? language.label : p.settings.language}`
     + (p.working_copy ? " · starší textová vrstva odstraněna" : "");
-  const anyStep = p.steps.some(s => s.implemented);
+  const manual = p.steps.find(s => s.manual || s.id === "export");
+  const ready = manual && reviewReady(p, manual);
+  const waiting = p.steps.some(s => layoutWaiting(p, s));
+  const canRun = p.steps.some(s => s.implemented) && !waiting && !ready;
   const exportable = p.steps.some(s => s.implemented && (s.manual || s.id === "export"));
-  $("runButton").disabled = p.running || !anyStep;
-  $("runButton").title = anyStep ? "Spustí automatické kroky až po ruční kontrolu" : "Pracovní postup zatím neobsahuje žádný proveditelný krok";
-  $("stopButton").disabled = !p.running;
-  $("exportButton").disabled = p.running || !exportable;
-  $("exportButton").title = exportable ? "" : "Export zatím není k dispozici";
+  $("runButton").disabled = p.running || !canRun;
+  $("runButton").hidden = !canRun;
+  $("runButton").title = "Spustí zbývající automatické kroky až po ruční kontrolu";
+  $("stopButton").hidden = !p.running;
+  $("exportButton").disabled = !ready || !exportable || waiting;
+  $("exportButton").classList.toggle("primary", !$("exportButton").disabled);
+  $("exportButton").title = waiting ? "Nejprve schvalte rozvržení." : !exportable ? "Export zatím není k dispozici."
+    : !ready ? "Nejprve dokončete automatické zpracování." : "Exportovat dokument s uloženými opravami";
   const failed = p.steps.find(s => s.state === "failed");
   $("projectError").hidden = !failed;
-  $("projectError").textContent = failed ? `${failed.label}: ${failed.message || "krok selhal."}` : "";
+  const message = failed ? `${failed.label}: ${failed.message || "krok selhal."}` : "";
+  if ($("errorMessage").textContent !== message) $("errorMessage").textContent = message;
   const offer = failed && STEP_ACTIONS[failed.action];
+  const button = $("errorAction");
+  button.hidden = !offer;
   if (offer) {
-    const button = document.createElement("button");
-    button.className = "primary notice-action"; button.textContent = offer.label; button.disabled = p.running;
+    if (button.textContent !== offer.label) button.textContent = offer.label;
+    button.disabled = p.running;
     button.onclick = () => act(async () => { await api(`/projects/${p.id}/${offer.path}`, "POST"); await refresh(); });
-    $("projectError").append(button);
   }
   if (rerunAsked && rerunAsked.project !== p.id) hideRerunConfirm();
   renderSteps(p);
@@ -165,15 +187,17 @@ const stepStatus = (p, s) => layoutWaiting(p, s) ? "Čeká na schválení" : STA
 function renderSteps(p) {
   const focused = document.activeElement.dataset.step;
   const changed = $("steps").querySelector(".selected")?.dataset.step !== selectedStep;
-  $("steps").innerHTML = p.steps.map((s, index) => {
+  const markup = p.steps.map((s, index) => {
     const waiting = layoutWaiting(p, s);
     const left = s.state === "running" ? timeLeft(s.progress) : "";
     const progress = s.state === "running" && s.progress ? `<progress max="${s.progress.total || 1}" value="${s.progress.done}" title="${esc(left)}"></progress>${left ? `<span class="left">${esc(left)}</span>` : ""}` : "";
     const title = [s.implemented ? "" : "Krok zatím není k dispozici.", s.message || ""].filter(Boolean).join("\n");
-    return `<li><button class="step ${waiting ? "waiting" : s.state} ${s.implemented ? "" : "unavailable"} ${s.id === selectedStep ? "selected" : ""}" data-step="${esc(s.id)}" title="${esc(title)}">
+    return `<li><button class="step ${waiting ? "waiting" : s.state} ${s.implemented ? "" : "unavailable"} ${s.id === selectedStep ? "selected" : ""}" data-step="${esc(s.id)}" ${s.id === selectedStep ? 'aria-current="step"' : ""} title="${esc(title)}">
       <span class="number">${index + 1}</span><span class="label">${esc(s.label)}</span>${progress}
       <span class="state">${esc(stepStatus(p, s))}</span></button></li>`;
   }).join("");
+  if (stepMarkup === markup) return;
+  $("steps").innerHTML = stepMarkup = markup;
   $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => act(async () => {
     if (tile.dataset.step === selectedStep || !await canLeavePreview()) return;
     disposePreview();
@@ -182,13 +206,26 @@ function renderSteps(p) {
     renderWorkspace();
   }));
   if (focused) $("steps").querySelector(`[data-step="${focused}"]`)?.focus({preventScroll: true});
+  updateStepStrip();
   if (changed) revealStep();
+}
+
+function updateStepStrip() {
+  const strip = $("steps"), prev = $("prevSteps"), next = $("nextSteps");
+  // Measure against all available space, including the buttons when shown.
+  const available = strip.clientWidth + prev.offsetWidth + next.offsetWidth;
+  prev.hidden = next.hidden = strip.scrollWidth <= available + 1;
+  const start = strip.scrollLeft <= 1, end = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  if (start && prev.matches(":focus")) strip.querySelector("button")?.focus({preventScroll: true});
+  if (end && next.matches(":focus")) strip.querySelector("li:last-child button")?.focus({preventScroll: true});
+  prev.disabled = start;
+  next.disabled = end;
 }
 
 function revealStep() {
   const tile = $("steps").querySelector(".step:focus") || $("steps").querySelector(".selected");
   if (!tile) return;
-  const strip = $("steps").parentElement;
+  const strip = $("steps");
   const item = tile.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
   if (item.left < bounds.left + 4) strip.scrollLeft += item.left - bounds.left - 4;
   else if (item.right > bounds.right - 4) strip.scrollLeft += item.right - bounds.right + 4;
@@ -255,6 +292,11 @@ function updateRerunButton(p, step) {
   if (p.running && rerunAsked && rerunAsked.project === p.id) hideRerunConfirm();
 }
 function hideRerunConfirm() { rerunAsked = null; $("rerunConfirm").hidden = true; $("rerunConfirm").innerHTML = ""; }
+function cancelRerun() {
+  const trigger = rerunAsked.fresh ? document.querySelector("[data-fresh-rerun]") : $("rerunStep");
+  hideRerunConfirm();
+  trigger?.focus();
+}
 function askRerunConfirm(projectId, step, impact, fresh) {
   const {corrections, layout} = impact;
   const losses = [];
@@ -264,13 +306,13 @@ function askRerunConfirm(projectId, step, impact, fresh) {
     if (notes) losses.push(`${notes} ${plural(notes, "poznámku", "poznámky", "poznámek")} pro AI`);
   }
   if (corrections) losses.push(`${corrections} ${plural(corrections, "ruční opravu", "ruční opravy", "ručních oprav")}`);
-  rerunAsked = {project: projectId};
+  rerunAsked = {project: projectId, fresh};
   const box = $("rerunConfirm");
   box.innerHTML = `<p>Opakování kroku „${esc(step.label)}“ zahodí <strong>${esc(new Intl.ListFormat("cs").format(losses))}</strong>.
     Krok a všechny další kroky se spustí znovu od čistého stavu.</p>
     <div class="confirm-actions"><button type="button" data-rerun-cancel>Zrušit</button>
     <button type="button" class="danger" data-rerun-confirm>Zahodit změny a spustit znovu</button></div>`;
-  box.querySelector("[data-rerun-cancel]").onclick = () => { hideRerunConfirm(); $("rerunStep")?.focus(); };
+  box.querySelector("[data-rerun-cancel]").onclick = cancelRerun;
   box.querySelector("[data-rerun-confirm]").onclick = () => act(() => postRerun(projectId, step, impact, fresh));
   box.hidden = false;
   box.querySelector("[data-rerun-cancel]").focus();
@@ -345,7 +387,13 @@ async function refresh() {
 async function selectProject(id) {
   if (id !== currentId) {
     if (!await canLeavePreview()) return false;
-    selectedStep = null; previewKey = ""; hideRerunConfirm();
+    disposePreview();
+    const p = projects.find(project => project.id === id);
+    const start = p?.steps.find(s => layoutWaiting(p, s) || s.state === "failed" || s.state === "running")
+      || p?.steps.find(s => s.id === "export" && ["done", "warning"].includes(s.state))
+      || p?.steps.find(s => s.manual && s.implemented && reviewReady(p, s));
+    selectedStep = start?.id ?? null;
+    previewKey = ""; hideRerunConfirm();
   }
   currentId = id;
   try { localStorage.setItem("ocrmaker.project", id); } catch {}
@@ -361,6 +409,7 @@ function fillLanguages(select, value) {
 function openNewProject() {
   $("newForm").reset();
   fillLanguages($("newLanguage"), "ces");
+  $("newDialog").querySelector('[role="alert"]').hidden = true;
   $("newDialog").showModal();
 }
 
@@ -420,6 +469,8 @@ function openSettings() {
   $("settingsAiParallel").value = p.settings.ai_reading_parallel;
   $("settingsAiReadingModel").textContent = (choices.ai_reading || {}).model || "";
   $("settingsAiParallel").max = (choices.ai_reading || {}).max_parallel || "";
+  $("settingsDialog").querySelector('[role="alert"]').hidden = true;
+  $("settingsUnreadable").setCustomValidity("");
   $("settingsDialog").showModal();
 }
 
@@ -486,14 +537,34 @@ async function showDiagnostics() {
 }
 
 function wireControls() {
-  window.addEventListener("resize", revealStep);
+  new ResizeObserver(() => { updateStepStrip(); revealStep(); }).observe($("steps").parentElement);
+  $("steps").onscroll = updateStepStrip;
+  for (const [id, direction] of [["prevSteps", -1], ["nextSteps", 1]]) {
+    $(id).onclick = () => $("steps").scrollBy(direction * $("steps").clientWidth * .85, 0);
+  }
+  $("rerunConfirm").onkeydown = event => {
+    if (event.key === "Escape") { event.preventDefault(); cancelRerun(); }
+  };
   const toggle = $("toggleProjects");
   toggle.onclick = () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
+  for (const tool of ["settings", "diagnostics"]) {
+    $(tool + "Dialog").onclose = () => {
+      // A project status change while the dialog was open may have replaced its opener.
+      if (currentId && document.activeElement === document.body) {
+        $("projects").querySelector(`[data-for="${CSS.escape(currentId)}"][data-tool="${tool}"]`)?.focus();
+      }
+    };
+  }
   $("newProject").onclick = openNewProject;
   $("emptyNewProject").onclick = openNewProject;
-  $("newForm").onsubmit = event => act(() => createProject(event));
-  $("settingsForm").onsubmit = event => act(() => saveSettings(event));
-  $("deleteProject").onclick = () => act(deleteProject);
+  $("newForm").onsubmit = event => act(() => createProject(event), $("newDialog"));
+  $("settingsForm").onsubmit = event => act(() => saveSettings(event), $("settingsDialog"));
+  $("deleteProject").onclick = () => act(deleteProject, $("settingsDialog"));
+  $("settingsUnreadable").oninput = $("settingsDoubtful").oninput = () => {
+    const low = $("settingsUnreadable");
+    low.setCustomValidity(low.valueAsNumber > $("settingsDoubtful").valueAsNumber
+      ? "Práh nečitelného slova nesmí být vyšší než práh pochybného čtení." : "");
+  };
   $("settingsProvider").onchange = () => fillModels(null);
   $("checkAi").onclick = checkAi;
   for (const action of ["run", "export"]) {

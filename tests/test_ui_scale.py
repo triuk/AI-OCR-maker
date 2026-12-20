@@ -65,6 +65,47 @@ def test_clean_scan_keeps_the_same_zoom_and_position(page):
     assert scan.bounding_box() == before
 
 
+def test_layout_tools_wait_for_release_and_accept_taps_outside_the_icon(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    page.locator('[data-step="regions"]').click()
+    canvas = page.locator(".le-canvas").first
+    lock = canvas.locator("rect").filter(has_text="Zamčeno – AI").first
+    rotate = canvas.locator("rect").filter(has_text="Orientace textu").first
+    # The first resize replaces the SVG nodes while the scan is mounting.
+    playwright.expect(lock).to_be_in_viewport(ratio=0.99)
+    box, turn = lock.bounding_box(), rotate.bounding_box()
+    assert box["x"] - turn["x"] >= 24
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    unlocked = canvas.locator("rect").filter(has_text="Odemčeno – AI")
+    playwright.expect(unlocked).to_have_count(0)
+    page.mouse.move(x, y + 35)
+    page.mouse.up()
+    playwright.expect(unlocked).to_have_count(0)
+    # The target extends past the small painted icon, leaving print visible.
+    page.touchscreen.tap(x + 10, y)
+    playwright.expect(unlocked).to_have_count(1)
+    page.touchscreen.tap(turn["x"] + turn["width"] / 2 - 10, y)
+    playwright.expect(rotate).to_contain_text("90°")
+    stage = page.locator(".le-scroller")
+    stage.press("Control+z")
+    stage.press("Control+z")
+    playwright.expect(unlocked).to_have_count(0)
+    playwright.expect(rotate).to_contain_text("otočit o 0°")
+
+
+def test_width_fit_keeps_the_first_line_when_a_narrow_window_grows(page):
+    open_review(page)
+    scan = page.locator(".review-viewer .viewer-image").first
+    page.set_viewport_size({"width": 320, "height": 620})
+    page.wait_for_function("document.querySelector('.review-viewer .viewer-image').offsetWidth < 300")
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.wait_for_function("document.querySelector('.review-viewer .viewer-image').offsetWidth > 450")
+    stage = page.locator(".review-viewer .viewer-stage")
+    assert scan.bounding_box()["y"] >= stage.bounding_box()["y"]
+
+
 def test_review_distinguishes_articles_with_the_same_order_colour(page):
     def order(route):
         articles = [{"number": i, "id": f"a{i}", "kind": "article",

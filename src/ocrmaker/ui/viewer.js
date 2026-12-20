@@ -101,7 +101,9 @@
       const centre = point(stage.clientWidth / 2, stage.clientHeight / 2);
       // The centre can land in a page header or a note. Keep that page when the next step has narrower gaps.
       centre.y = Math.max(0, Math.min(1, centre.y));
-      remembered[project.id] = {...centre, zoom, mode};
+      // After the whole page fits in a narrow window, restoring its centre on a
+      // wider display would scroll the first lines away without any user scroll.
+      remembered[project.id] = {...centre, zoom, mode, atTop: mode === "width" && stage.scrollTop === 0};
       change?.(centre, Math.max(0, at(stage.scrollTop) - 1),
                Math.min(slots.length - 1, at(stage.scrollTop + stage.clientHeight) + 1));
     }
@@ -138,7 +140,10 @@
     function restore() {
       const anchor = remembered[project.id];
       size(Math.min(anchor?.index ?? 0, slots.length - 1));
-      if (anchor && slots[anchor.index]) position(anchor);
+      if (anchor && slots[anchor.index]) {
+        position(anchor);
+        if (anchor.atTop) stage.scrollTop = 0;
+      }
       update();
     }
     restore();
