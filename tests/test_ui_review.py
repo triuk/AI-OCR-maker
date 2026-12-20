@@ -126,14 +126,20 @@ def test_slow_save_does_not_close_a_newer_draft_of_the_same_word(page):
     playwright.expect(words.first).to_be_focused()
 
 
-def test_queue_drafts_survive_navigation_and_protect_unfinished_work(page):
+def open_queue(page):
     open_review(page)
     words = page.locator(".review-table [data-target]")
     items = [{"id": words.nth(i).get_attribute("data-target"), "kind": "marker", "page": 0,
               "hint": "", "text": "[NEČITELNÉ]", "context": {}, "bbox": [40, 40, 60, 54]} for i in range(2)]
-    page.route("**/review/queue*", lambda route: route.fulfill(json={"items": items, "counts": {"markers": 2}}))
+    page.route("**/review/queue*", lambda route: route.fulfill(json={"items": items, "counts": {"markers": 2, "remaining": 2}}))
     page.get_by_role("tab", name="Fronta").click()
     page.locator("[data-reconstructions]").check()
+    playwright.expect(page.locator(".queue-chip")).to_have_count(2)
+    return items
+
+
+def test_queue_drafts_survive_navigation_and_protect_unfinished_work(page):
+    open_queue(page)
     editor = page.get_by_label("Správný text")
     editor.fill("Rozpracováno")
     page.locator('[data-item="1"]').click()
@@ -146,6 +152,46 @@ def test_queue_drafts_survive_navigation_and_protect_unfinished_work(page):
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.locator('[data-step="import"]').click()
     playwright.expect(editor).to_have_value("Rozpracováno")
+
+
+def test_failed_filter_restores_the_displayed_queue_and_keeps_the_draft(page):
+    open_queue(page)
+    editor = page.get_by_label("Správný text")
+    editor.fill("Rozpracováno")
+    include = page.locator("[data-reconstructions]")
+    page.route("**/review/queue", lambda route: route.fulfill(status=503, json={"detail": "Chyba fronty"}), times=1)
+    include.click()
+    playwright.expect(page.locator("#toast")).to_have_text("Chyba fronty")
+    playwright.expect(include).to_be_checked()
+    playwright.expect(page.locator(".queue-chip")).to_have_count(2)
+    playwright.expect(editor).to_have_value("Rozpracováno")
+
+
+def test_late_reconstructions_cannot_replace_the_filtered_queue_or_draft(page):
+    items = open_queue(page)
+    include = page.locator("[data-reconstructions]")
+    editor = page.get_by_label("Správný text")
+    include.uncheck()
+    playwright.expect(editor).to_be_focused()
+    editor.fill("Rozpracováno")
+    pending = []
+    expanded = "**/review/queue?reconstructions=true"
+    page.route(expanded, lambda route: pending.append(route))
+    with page.expect_request(expanded):
+        include.check()
+    include.uncheck()
+    playwright.expect(editor).to_be_focused()
+    editor.press("End")
+    editor.press("ArrowLeft")
+    extra = {**items[0], "kind": "reconstruction", "text": "Přijato"}
+    with page.expect_response(expanded) as delivered:
+        pending[0].fulfill(json={"items": [*items, extra], "counts": {"markers": 2, "remaining": 1}})
+    delivered.value.finished()
+    playwright.expect(include).not_to_be_checked()
+    playwright.expect(page.locator(".queue-chip")).to_have_count(2)
+    playwright.expect(page.locator(".review-summary")).to_contain_text("2 / 2")
+    page.keyboard.press("x")
+    playwright.expect(editor).to_have_value("Rozpracovánxo")
 
 
 def test_long_queue_keeps_current_chip_and_correction_visible(page):

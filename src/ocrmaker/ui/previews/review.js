@@ -94,11 +94,36 @@
     }
 
     // Data -----------------------------------------------------------------------------------------
+    // A filter change or a completed write supersedes both reads of an older refresh.
+    let queueRequest = 0, pendingFilter = null;
     async function loadQueue() {
-      [state.queue, state.corrections] = await Promise.all([
-        api(`${base}/review/queue${state.reconstructions ? "?reconstructions=true" : ""}`),
-        api(`${base}/corrections`).then(data => data.corrections)]);
-      state.position = Math.min(state.position, Math.max(state.queue.items.length - 1, 0));
+      const request = ++queueRequest;
+      const reconstructions = pendingFilter ?? state.reconstructions;
+      const isCurrent = () => request === queueRequest && container.isConnected;
+      try {
+        const [queue, {corrections}] = await Promise.all([
+          api(`${base}/review/queue${reconstructions ? "?reconstructions=true" : ""}`),
+          api(`${base}/corrections`)]);
+        if (!isCurrent()) return false;
+        state.queue = queue;
+        state.corrections = corrections;
+        state.position = Math.min(state.position, Math.max(queue.items.length - 1, 0));
+        renderSummary();
+        // The winning refresh also redraws any page invalidated by a concurrent write.
+        const followFilter = pendingFilter !== null && state.tab === "queue";
+        state.reconstructions = reconstructions;
+        pendingFilter = null;
+        if (followFilter) await goTo(state.position);
+        else if (state.viewer) await state.viewer.redraw();
+        return isCurrent();
+      } catch (error) {
+        if (!isCurrent()) return false;
+        if (pendingFilter !== null) {
+          pendingFilter = null;
+          $("[data-reconstructions]").checked = state.reconstructions;
+        }
+        throw error;
+      }
     }
     async function pageView(index) {
       state.pages[index] ??= api(`${base}/review/pages/${index}`);
@@ -118,26 +143,16 @@
     const current = () => state.queue.items[state.position] || null;
 
     // Saving ---------------------------------------------------------------------------------------
-    async function save(page, word, text, source) {
-      const answer = await api(`${base}/corrections`, "PUT", {page, word, text, source});
-      await afterChange(page);
-      return answer;
+    function save(page, word, text, source) {
+      return change(page, "/corrections", "PUT", {page, word, text, source});
     }
-    // Save another change of the correction layer (a suggestion, a note) and refresh.
+    function revert(page, correction) {
+      return change(page, `/corrections/${encodeURIComponent(correction.id)}`, "DELETE");
+    }
     async function change(page, path, method, body) {
       const answer = await api(`${base}${path}`, method, body);
-      await afterChange(page);
-      return answer;
-    }
-    async function revert(page, correction) {
-      await api(`${base}/corrections/${encodeURIComponent(correction.id)}`, "DELETE");
-      await afterChange(page);
-    }
-    async function afterChange(page) {
       delete state.pages[page];
-      await loadQueue();
-      renderSummary();
-      if (state.viewer) await state.viewer.redraw();
+      return {answer, refreshed: await loadQueue()};
     }
 
     // Scan -----------------------------------------------------------------------------------------
@@ -342,13 +357,11 @@
     function renderQueue() {
       const panel = $('[data-panel="queue"]');
       const items = state.queue.items;
-      const filter = `<label class="check queue-filter"><input type="checkbox" data-reconstructions ${state.reconstructions ? "checked" : ""}>
+      const filter = `<label class="check queue-filter"><input type="checkbox" data-reconstructions ${(pendingFilter ?? state.reconstructions) ? "checked" : ""}>
           Pokračovat přijatými rekonstrukcemi (namátková kontrola)</label>`;
       const bindFilter = () => panel.querySelector("[data-reconstructions]").onchange = async event => {
-        state.reconstructions = event.target.checked;
-        try { await loadQueue(); } catch (error) { return toast(error.message); }
-        renderSummary();
-        await goTo(state.position);
+        pendingFilter = event.target.checked;
+        try { await loadQueue(); } catch (error) { toast(error.message); }
       };
       if (!items.length) {
         panel.innerHTML = `${filter}<p class="placeholder">Automatické zpracování nenechalo žádné nečitelné místo.<br>
@@ -394,11 +407,11 @@
       const input = panel.querySelector(".queue-input");
       bindDraft(input, item.page, item.id);
       function commitQueue(apply, advance) {
-        return commitWord({page: item.page, target: item.id}, apply, async answer => {
+        return commitWord({page: item.page, target: item.id}, apply, async ({answer, refreshed}) => {
           drafts.delete(draftKey(item.page, item.id));
           showDraftCount();
           // A delayed response must not advance a different item or steal focus from another tab.
-          if (state.tab !== "queue" || current()?.id !== item.id || current().page !== item.page) return;
+          if (!refreshed || state.tab !== "queue" || !input.isConnected) return;
           if (answer?.suggestions?.length) {
             const offered = answer.suggestions.length;
             toast(`Text „${input.value.trim()}“ je nabídnut i u ${offered} ${plural(offered, "další značky", "dalších značek", "dalších značek")}; přijmete ho jedním klepnutím.`);
@@ -456,8 +469,8 @@
       state.position = Math.min(Math.max(position, 0), Math.max(state.queue.items.length - 1, 0));
       renderQueue();
       const item = current();
-      if (!item || !state.viewer) return;
-      await state.viewer.show(item.page, item.bbox);
+      if (item) await state.viewer.show(item.page, item.bbox);
+      else await state.viewer.redraw();
     }
 
     function renderText(view) {
@@ -589,9 +602,9 @@
         writing.add("note");
         panel.inert = true;
         try {
-          const result = await apply();
+          const {answer} = await apply();
           panel.inert = false;
-          await close(result?.note.id);
+          await close(answer?.note?.id);
         } catch (error) { toast(error.message); }
         finally { panel.inert = false; writing.delete("note"); }
       }
@@ -626,12 +639,11 @@
 
     // Start ----------------------------------------------------------------------------------------
     try {
-      await loadQueue();
+      if (!await loadQueue()) return;
     } catch (error) {
       container.innerHTML = `<p class="placeholder">${esc(error.message)}</p>`;
       return;
     }
-    renderSummary();
     renderLegend();
     const tabs = [...container.querySelectorAll("[data-tab]")];
     tabs.forEach((button, index) => {
