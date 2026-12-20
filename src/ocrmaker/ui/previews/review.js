@@ -19,7 +19,7 @@
   const LEGENDS = {
     layout: [{label: "text", cls: "layout-body"}, {label: "nadpis", cls: "layout-heading"},
              {label: "popisek", cls: "layout-caption"}, {label: "tabulka", cls: "layout-table"}, {label: "záhlaví a zápatí", cls: "layout-header"}],
-    order: [{label: "článek (barva = pořadí)", cls: "order-1"}, {label: "záhlaví", cls: "order-header"},
+    order: [{label: "článek (číslo = pořadí)", cls: "order-1"}, {label: "záhlaví", cls: "order-header"},
             {label: "zápatí", cls: "order-footer"}, {label: "inzerát", cls: "order-ad"}],
     confidence: [{label: "důvěra 90–100 %", cls: "ocr-high"}, {label: "75–90 %", cls: "ocr-good"},
                  {label: "50–75 %", cls: "ocr-low"}, {label: "pod 50 %", cls: "ocr-poor"}],
@@ -51,7 +51,7 @@
       </div>
       <div class="review-side">
         <div class="review-summary"></div>
-        <div class="review-tabs" role="tablist">
+        <div class="review-tabs" role="tablist" aria-label="Ruční kontrola">
           <button type="button" role="tab" data-tab="queue">Fronta</button>
           <button type="button" role="tab" data-tab="text">Text stránky</button>
           <button type="button" role="tab" data-tab="notes">Poznámky</button>
@@ -62,6 +62,22 @@
       </div>
     </div>`;
     const $ = selector => container.querySelector(selector);
+    // A word can span several boxes. All its occurrences share the same correction target.
+    const drafts = new Map();
+    const writing = new Set();
+    const draftKey = (page, target) => `${page}/${target}`;
+    function showDraftCount() {
+      const button = $(".review-drafts");
+      button.hidden = !drafts.size;
+      button.textContent = `Neuloženo: ${drafts.size} · zobrazit`;
+    }
+    async function beforeLeave() {
+      if (writing.size) {
+        toast("Opravy se ještě ukládají. Počkejte na dokončení zápisu.");
+        return false;
+      }
+      return !drafts.size || confirm("V Ruční kontrole máte rozepsané opravy. Zahodit je a pokračovat?");
+    }
 
     // Data -----------------------------------------------------------------------------------------
     async function loadQueue() {
@@ -111,18 +127,34 @@
     }
 
     // Scan -----------------------------------------------------------------------------------------
-    function drawMode(layer, overlay, view) {
+    // Number only articles, in the same order as the transcript and export.
+    const articleNumbers = view => new Map(view.articles.filter(item => item.kind === "article")
+      .map((item, index) => [item.id, index + 1]));
+    function orderBadge(root, page, bbox, number, cls) {
+      // Draw in raster coordinates to keep digits upright even on a rotated page.
+      const {width, height, to_raster: [a, b, c, d, e, f]} = page.raster;
+      const [x0, y0, x1, y1] = bbox;
+      const left = Math.min(a * x0, a * x1) + Math.min(c * y0, c * y1) + e;
+      const top = Math.min(b * x0, b * x1) + Math.min(d * y0, d * y1) + f;
+      const r = Math.max(width, height) / 70;
+      const x = Math.max(r, Math.min(width - r, left - r));
+      const y = Math.max(r, Math.min(height - r, top + (left < 2 * r ? -r : r)));
+      const badge = svg("g", {class: `order-badge ${cls}`, "pointer-events": "none"}, root);
+      svg("circle", {cx: x, cy: y, r}, badge);
+      svg("text", {x, y, "text-anchor": "middle", "dominant-baseline": "central",
+                   "font-size": number < 100 ? r * 1.15 : r * .8}, badge).textContent = number;
+    }
+    function drawMode(layer, overlay, view, page) {
       if (!overlay) return;
       if (mode === "layout") {
         for (const block of overlay.blocks || []) box(block.bbox, {class: `layout-block layout-${block.kind}`}, layer);
       } else if (mode === "order") {
-        // The article numbers follow the order the export will write.
-        const position = Object.fromEntries(view.articles.map((article, number) => [article.id, number]));
-        const articles = [...overlay.articles || []].sort((a, b) => (position[a.id] ?? a.number) - (position[b.id] ?? b.number));
-        articles.filter(item => item.kind === "article").forEach((item, number) => item.number = number + 1);
-        for (const item of articles) {
-          const cls = item.kind === "article" ? `order-${(item.number - 1) % 8 + 1}` : `order-${item.kind}`;
+        const numbers = articleNumbers(view);
+        for (const item of overlay.articles || []) {
+          const number = numbers.get(item.id) ?? item.number;
+          const cls = item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
           for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`}, layer);
+          if (item.kind === "article" && item.blocks.length) orderBadge(layer.parentNode, page, item.blocks[0].bbox, number, cls);
         }
       } else {
         for (const word of overlay.words || []) {
@@ -142,7 +174,7 @@
       svg("path", {d: `M${x1 - d} ${y0 - d}L${x1 + d} ${y0 + d}M${x1 + d} ${y0 - d}L${x1 - d} ${y0 + d}`}, g);
     }
     function draw(layer, overlay, page) {
-      drawMode(layer, overlay.mode, overlay.view);
+      drawMode(layer, overlay.mode, overlay.view, page);
       const selected = state.selected && state.selected.page === page.index ? state.selected.target : null;
       const chosen = [];
       for (const word of pageWords(overlay.view)) {
@@ -193,6 +225,10 @@
       return !state[key] && state.tab === tab;
     }
     async function closeWord(selected) {
+      if (selected) {
+        drafts.delete(draftKey(selected.page, selected.target));
+        showDraftCount();
+      }
       if (!await closeEditor(selected, "text")) return;
       // One correction may span multiple displayed words. Prefer the same word within the group.
       const start = $('.review-text [tabindex="0"]');
@@ -203,12 +239,20 @@
       if (word && start) { start.tabIndex = -1; word.tabIndex = 0; }
       (word || start || $('[data-tab="text"]')).focus();
     }
-    async function remove(page, target) {
-      const selected = state.selected;
+    async function commitWord(selected, apply) {
+      if (!selected) return;
+      const key = draftKey(selected.page, selected.target), draft = drafts.get(key);
+      if (writing.has(key)) return toast("Předchozí oprava tohoto slova se ještě ukládá.");
+      writing.add(key);
       try {
-        await save(page, target, "", "word");
-        await closeWord(selected);
+        await apply();
+        // The user may already be typing a second correction for the same word.
+        if (drafts.get(key) === draft) await closeWord(selected);
       } catch (error) { toast(error.message); }
+      finally { writing.delete(key); }
+    }
+    function remove(page, target) {
+      return commitWord(state.selected, () => save(page, target, "", "word"));
     }
     async function select(element, page) {
       const target = element.getAttribute("data-select");
@@ -218,8 +262,7 @@
       if (note) openNote({...note});
     }
     function renderLegend() {
-      $(".review-legend").innerHTML = [...LEGENDS[mode], ...WORD_LEGEND].map(item =>
-        `<span class="legend-item"><i class="${esc(item.cls)}"></i>${esc(item.label)}</span>`).join("");
+      window.ocrmaker.setLegend($(".review-legend"), [...LEGENDS[mode], ...WORD_LEGEND]);
       container.querySelectorAll("[data-mode]").forEach(button => {
         button.classList.toggle("selected", button.dataset.mode === mode);
         button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -235,20 +278,35 @@
       const count = state.corrections.length;
       const marker = esc(window.ocrmaker.marker);
       $(".review-summary").innerHTML = `<strong>${markers ? `Neopravené značky ${marker}: ${remaining} / ${markers}` : `Žádná značka ${marker}`}</strong>${doubtful ? ` · ${doubtful} ${plural(doubtful, "pochybné čtení", "pochybná čtení", "pochybných čtení")} ponecháno ke kontrole` : ""} · ${count} ${plural(count, "ruční oprava", "ruční opravy", "ručních oprav")}
-        <div class="hint">Opravy se ukládají hned a použijí se při exportu; žádný krok se kvůli nim znovu nespouští. Export je možný i se zbývajícími značkami.</div>`;
+        <button type="button" class="link review-drafts" hidden></button>
+        <div class="hint">Opravu uložte tlačítkem nebo Ctrl+Enter. Při exportu se použijí uložené opravy. Export je možný i se zbývajícími značkami.</div>`;
+      showDraftCount();
+      $(".review-drafts").onclick = async () => {
+        const {page, target} = drafts.values().next().value;
+        if (page !== state.viewer.page()) await state.viewer.show(page);
+        openWord(page, target);
+      };
       $('[data-tab="queue"]').textContent = markers ? `Fronta (${remaining})` : "Fronta";
     }
     function showTab(tab) {
       state.tab = tab;
-      container.querySelectorAll("[data-tab]").forEach(button => button.setAttribute("aria-selected", String(button.dataset.tab === tab)));
+      for (const button of tabs) {
+        const selected = button.dataset.tab === tab;
+        button.setAttribute("aria-selected", String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      }
       container.querySelectorAll("[data-panel]").forEach(panel => panel.hidden = panel.dataset.panel !== tab);
       if (tab === "queue") renderQueue();
       if (state.viewer) state.viewer.redraw();
     }
 
     function focusEditor(input) {
+      if (document.activeElement?.matches("[data-tab]")) return;
       input.focus({preventScroll: true});
-      if (window.matchMedia("(max-width: 1100px)").matches) input.scrollIntoView({block: "nearest"});
+      if (input.matches("input")) input.select();
+      if (window.matchMedia("(max-width: 1100px), (max-height: 650px)").matches) {
+        (input.closest(".word-editor") || input).scrollIntoView({block: "nearest"});
+      }
     }
     function bindEditor(panel, input, store, cancel) {
       panel.querySelector(".word-editor").addEventListener("keydown", event => {
@@ -353,7 +411,7 @@
       if (undo) undo.onclick = async () => {
         try { await revert(item.page, correction); await goTo(state.position); } catch (error) { toast(error.message); }
       };
-      focusEditor(input); input.select();
+      focusEditor(input);
     }
     async function goTo(position) {
       state.position = Math.min(Math.max(position, 0), Math.max(state.queue.items.length - 1, 0));
@@ -372,6 +430,8 @@
       const deleted = group.some(word => word.deleted);
       const editor = selected ? `<div class="word-editor">
           <div class="facts">${deleted ? "Smazané slovo" : "Oprava slova"} · strana ${view.index + 1} · ${esc(ORIGINS[group[0] ? group[0].origin : "ocr"] || "")}${correction ? ` · původně ${esc(quoted(correction.previous))}` : ""}</div>
+          <img class="queue-crop review-crop" loading="lazy" alt="Výřez skenu s opravovaným slovem"
+               src="${esc(apiUrl(`${base}/review/pages/${view.index}/crop/${encodeURIComponent(selected.target)}`))}">
           <input class="word-input" aria-label="Opravené slovo" value="${esc(group.map(word => word.text).filter(Boolean).join(" "))}" spellcheck="false" autocomplete="off">
           <div class="queue-actions">
             <button type="button" data-cancel>Zrušit</button>
@@ -380,7 +440,7 @@
             <button type="button" class="primary push-left" data-save>Uložit <kbd>Ctrl+Enter</kbd></button>
           </div></div>` : `<p class="hint">Klepněte na slovo nebo ho vyberte šipkami a stiskněte Enter.</p>`;
       const wordsHtml = line => line.map(word =>
-        `<span role="button" tabindex="-1" class="rw rw-${esc(word.origin)} ${selected && word.target === selected.target ? "selected" : ""}" data-target="${esc(word.target)}"
+        `<span role="button" tabindex="-1" class="rw rw-${esc(word.origin)} ${selected && word.target === selected.target ? "selected" : ""} ${drafts.has(draftKey(view.index, word.target)) ? "draft" : ""}" data-target="${esc(word.target)}"
           title="${esc(word.deleted ? "smazáno ručně" : ORIGINS[word.origin] || word.origin)}${trust(word.confidence)}">${word.deleted ? `<del>${esc(word.previous || "□")}</del>` : esc(word.text || "□")}</span>`).join(" ");
       function blockHtml(block) {
         if (!block.cell_sizes) return `<p class="review-block review-${esc(block.kind)}">${block.lines.map(wordsHtml).join(" ")}</p>`;
@@ -395,7 +455,12 @@
         });
         return `<table class="review-block review-table" aria-label="Tabulka na straně ${view.index + 1}"><tbody>${rows.join("")}</tbody></table>`;
       }
-      const text = view.articles.map(article => `<article class="review-article">${article.blocks.map(blockHtml).join("")}</article>`).join("");
+      const numbers = mode === "order" ? articleNumbers(view) : null;
+      const text = view.articles.map(article => {
+        const number = numbers?.get(article.id);
+        const label = number ? `<strong>Článek ${number}</strong>` : "";
+        return `<article class="review-article">${label}${article.blocks.map(blockHtml).join("")}</article>`;
+      }).join("");
       panel.innerHTML = `${editor}<div class="review-text">${text || `<p class="placeholder">Stránka nemá žádný text.</p>`}</div>`;
       // One tab stop for the transcript. Arrow keys move through words in reading order.
       const targets = Array.from(panel.querySelectorAll("[data-target]"));
@@ -427,22 +492,22 @@
       };
       if (!selected) return;
       const input = panel.querySelector(".word-input");
-      if (selected.draft != null) input.value = selected.draft;
-      input.oninput = () => { selected.draft = input.value; };
-      async function store() {
-        try {
-          await save(view.index, selected.target, input.value, "word");
-          await closeWord(selected);
-        } catch (error) { toast(error.message); }
-      }
+      const key = draftKey(view.index, selected.target);
+      input.value = drafts.get(key)?.text ?? input.defaultValue;
+      input.oninput = () => {
+        const dirty = writing.has(key) || input.value !== input.defaultValue;
+        if (dirty) drafts.set(key, {page: view.index, target: selected.target, text: input.value});
+        else drafts.delete(key);
+        for (const word of panel.querySelectorAll(".rw.selected")) word.classList.toggle("draft", dirty);
+        showDraftCount();
+      };
+      const store = () => commitWord(selected, () => save(view.index, selected.target, input.value, "word"));
       bindEditor(panel, input, store, () => closeWord(selected));
       const erase = panel.querySelector("[data-delete]");
       if (erase) erase.onclick = () => remove(view.index, selected.target);
       const undo = panel.querySelector("[data-revert]");
-      if (undo) undo.onclick = async () => {
-        try { await revert(view.index, correction); await closeWord(selected); } catch (error) { toast(error.message); }
-      };
-      focusEditor(input); input.select();
+      if (undo) undo.onclick = () => commitWord(selected, () => revert(view.index, correction));
+      focusEditor(input);
     }
     async function openWord(page, target, offset = 0) {
       const selected = state.selected = {page, target, offset, centre: state.viewer.page()};
@@ -526,7 +591,26 @@
     }
     renderSummary();
     renderLegend();
-    container.querySelectorAll("[data-tab]").forEach(button => button.onclick = () => showTab(button.dataset.tab));
+    const tabs = [...container.querySelectorAll("[data-tab]")];
+    tabs.forEach((button, index) => {
+      const tab = button.dataset.tab;
+      const panel = $(`[data-panel="${tab}"]`);
+      button.id = `review-tab-${tab}`;
+      panel.id = `review-panel-${tab}`;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", button.id);
+      button.setAttribute("aria-controls", panel.id);
+      button.onclick = () => showTab(tab);
+      button.onkeydown = event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const next = {Home: 0, End: tabs.length - 1, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                      ArrowRight: (index + 1) % tabs.length}[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        tabs[next].focus();
+        showTab(tabs[next].dataset.tab);
+      };
+    });
     container.querySelectorAll("[data-mode]").forEach(button => button.onclick = () => {
       mode = button.dataset.mode;
       renderLegend();
@@ -535,8 +619,21 @@
     $("[data-sketch]").onclick = () => { state.sketching = !state.sketching; renderLegend(); };
     state.viewer = await pageViewer($(".review-viewer"), project, {id: "review"},
                                     {draw, load, active, select, region, sketching: () => state.sketching});
-    if (!state.viewer) return;  // no pages yet: the viewer said so
+    if (!state.viewer || !container.isConnected) return;
+    const warnOnClose = event => {
+      if (drafts.size || writing.size) { event.preventDefault(); event.returnValue = true; }
+    };
+    window.addEventListener("beforeunload", warnOnClose);
+    window.ocrmaker.livePreview({beforeLeave, update() {}, dispose() {
+      window.removeEventListener("beforeunload", warnOnClose);
+    }});
     showTab(state.queue.items.length ? "queue" : "text");
     if (current()) await state.viewer.show(current().page, current().bbox);
+    // On short windows the project and workflow controls can fill the whole screen.
+    const stage = $(".review-viewer .viewer-stage");
+    if (container.isConnected && stage.getBoundingClientRect().top > window.innerHeight - 160) {
+      stage.scrollIntoView({block: "nearest"});
+      if (document.activeElement?.dataset.step === "review") stage.focus({preventScroll: true});
+    }
   };
 })();

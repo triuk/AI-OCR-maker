@@ -61,9 +61,13 @@ async function api(path, method = "GET", body) {
   return response.json();
 }
 async function act(fn) { try { await fn(); } catch (e) { toast(e.message); } }
-// A preview that must follow the project while it stays open (the layout editor) registers {update(project), dispose()}:
-// update is called with every poll of the project listing, dispose when another step or project replaces it.
+// Editors can finish pending writes or veto navigation before the preview is disposed.
 let livePreview = null;
+async function canLeavePreview() {
+  const editor = livePreview, key = previewKey;
+  if (editor?.beforeLeave && !await editor.beforeLeave()) return false;
+  return previewKey === key && editor === livePreview;
+}
 function disposePreview() {
   const handle = livePreview;
   livePreview = null;
@@ -103,18 +107,18 @@ function renderProjects() {
         <button class="card-tool" data-tool="settings" data-for="${esc(p.id)}" title="Nastavení projektu" aria-label="Nastavení projektu ${esc(p.name)}">⚙</button>
       </div></div>`;
   }).join("") || `<p class="hint" style="padding:0 7px">${projects.length ? "Žádný projekt neodpovídá hledání." : "Zatím žádné projekty."}</p>`;
-  $("projects").querySelectorAll("[data-project]").forEach(card => card.onclick = () => {
-    selectProject(card.dataset.project);
+  $("projects").querySelectorAll("[data-project]").forEach(card => card.onclick = () => act(async () => {
+    if (!await selectProject(card.dataset.project)) return;
     if ($("toggleProjects").offsetWidth) {
       $("toggleProjects").setAttribute("aria-expanded", "false");
       $("toggleProjects").focus();
     }
-  });
+  }));
   // The project's own settings and diagnostics: the tool opens its project first.
-  $("projects").querySelectorAll("[data-tool]").forEach(tool => tool.onclick = () => {
-    selectProject(tool.dataset.for);
-    if (tool.dataset.tool === "settings") openSettings(); else act(showDiagnostics);
-  });
+  $("projects").querySelectorAll("[data-tool]").forEach(tool => tool.onclick = () => act(async () => {
+    if (!await selectProject(tool.dataset.for)) return;
+    if (tool.dataset.tool === "settings") openSettings(); else await showDiagnostics();
+  }));
   if (focused) {
     const selector = focused.project ? `[data-project="${CSS.escape(focused.project)}"]`
       : `[data-for="${CSS.escape(focused.for)}"][data-tool="${focused.tool}"]`;
@@ -157,6 +161,7 @@ function renderWorkspace() {
 
 // The layout regions are done but wait for the person to approve them (ADR 0006): the Layout tile says so.
 const layoutWaiting = (p, s) => s.id === "regions" && p.layout === "waiting" && !p.running && ["done", "warning"].includes(s.state);
+const stepStatus = (p, s) => layoutWaiting(p, s) ? "Čeká na schválení" : STATE_LABELS[s.state] || s.state;
 function renderSteps(p) {
   const focused = document.activeElement.dataset.step;
   const changed = $("steps").querySelector(".selected")?.dataset.step !== selectedStep;
@@ -167,9 +172,14 @@ function renderSteps(p) {
     const title = [s.implemented ? "" : "Krok zatím není k dispozici.", s.message || ""].filter(Boolean).join("\n");
     return `<li><button class="step ${waiting ? "waiting" : s.state} ${s.implemented ? "" : "unavailable"} ${s.id === selectedStep ? "selected" : ""}" data-step="${esc(s.id)}" title="${esc(title)}">
       <span class="number">${index + 1}</span><span class="label">${esc(s.label)}</span>${progress}
-      <span class="state">${esc(waiting ? "Čeká na schválení" : STATE_LABELS[s.state] || s.state)}</span></button></li>`;
+      <span class="state">${esc(stepStatus(p, s))}</span></button></li>`;
   }).join("");
-  $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => { selectedStep = tile.dataset.step; renderWorkspace(); });
+  $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => act(async () => {
+    if (tile.dataset.step === selectedStep || !await canLeavePreview()) return;
+    hideRerunConfirm();
+    selectedStep = tile.dataset.step;
+    renderWorkspace();
+  }));
   if (focused) $("steps").querySelector(`[data-step="${focused}"]`)?.focus({preventScroll: true});
   if (changed) revealStep();
 }
@@ -196,16 +206,21 @@ function renderStepPreview(p) {
   }
   // Re-render only when the step changed, so a preview being zoomed is not reset by polling.
   const key = [p.id, step.id, step.state, step.run_id, step.finished, step.progress && step.progress.done].join("|");
-  if (key === previewKey) { if (livePreview) livePreview.update(p); return; }
+  if (key === previewKey) {
+    const status = container.querySelector(".facts .state");
+    if (status.textContent !== stepStatus(p, step)) status.textContent = stepStatus(p, step);
+    if (livePreview) livePreview.update(p);
+    return;
+  }
   previewKey = key;
   disposePreview();
-  const facts = [STATE_LABELS[step.state], step.started && `zahájeno ${dateTime(step.started)}`,
+  const facts = [step.started && `zahájeno ${dateTime(step.started)}`,
                  step.duration != null && `trvání ${seconds(step.duration)}`,
                  step.progress && `${step.progress.label || ""} ${step.progress.done}/${step.progress.total}`,
                  step.state === "running" && timeLeft(step.progress)].filter(Boolean);
   const rerunnable = step.implemented && step.state !== "pending";
   container.innerHTML = `<div class="preview-head"><h2>${esc(step.label)}</h2>${rerunnable ? `<button id="rerunStep" type="button" title="Spustí krok znovu od čistého stavu; jeho výsledky i výsledky všech dalších kroků se nahradí">Spustit znovu</button>` : ""}${rerunnable && step.fresh_rerun ? `<button type="button" data-fresh-rerun title="Spustí krok znovu a nepřevezme nic z dřívějších běhů (např. AI přečte znovu každou oblast, i nezměněnou)">${esc(step.fresh_rerun)}</button>` : ""}</div>
-    <div class="facts">${esc(facts.join(" · "))}</div>
+    <div class="facts"><span class="state">${esc(stepStatus(p, step))}</span>${facts.length ? " · " + esc(facts.join(" · ")) : ""}</div>
     ${step.message ? `<div class="notice ${step.state === "failed" ? "error" : ""}">${esc(step.message)}</div>` : ""}<div class="preview-body"></div>`;
   const body = container.querySelector(".preview-body");
   if (rerunnable) container.querySelector("#rerunStep").onclick = () => act(() => rerunStep(p.id, step));
@@ -226,7 +241,7 @@ function renderStepPreview(p) {
 }
 
 // Rerun: the step and every later step start again from a clean slate. Rerunning a step before manual review
-// discards every manual correction, so the API first says how many and an in-page confirmation asks first.
+// can discard both layout edits and manual corrections. Confirm the impact the server reported.
 let rerunAsked = null;
 function updateRerunButton(p, step) {
   const button = $("rerunStep");
@@ -236,35 +251,48 @@ function updateRerunButton(p, step) {
   if (p.running && rerunAsked && rerunAsked.project === p.id) hideRerunConfirm();
 }
 function hideRerunConfirm() { rerunAsked = null; $("rerunConfirm").hidden = true; $("rerunConfirm").innerHTML = ""; }
-function askRerunConfirm(projectId, step, corrections, fresh = false) {
-  rerunAsked = {project: projectId, step: step.id, corrections};
+function askRerunConfirm(projectId, step, impact, fresh) {
+  const {corrections, layout} = impact;
+  const losses = [];
+  if (layout) {
+    const {pages, notes} = layout;
+    losses.push(`úpravy rozvržení na ${pages} ${plural(pages, "straně", "stranách", "stranách")}`);
+    if (notes) losses.push(`${notes} ${plural(notes, "poznámku", "poznámky", "poznámek")} pro AI`);
+  }
+  if (corrections) losses.push(`${corrections} ${plural(corrections, "ruční opravu", "ruční opravy", "ručních oprav")}`);
+  rerunAsked = {project: projectId};
   const box = $("rerunConfirm");
-  box.innerHTML = `<p>Opakování kroku „${esc(step.label)}“ zahodí <strong>${corrections} ${plural(corrections, "ruční opravu", "ruční opravy", "ručních oprav")}</strong>.
+  box.innerHTML = `<p>Opakování kroku „${esc(step.label)}“ zahodí <strong>${esc(new Intl.ListFormat("cs").format(losses))}</strong>.
     Krok a všechny další kroky se spustí znovu od čistého stavu.</p>
     <div class="confirm-actions"><button type="button" data-rerun-cancel>Zrušit</button>
-    <button type="button" class="danger" data-rerun-confirm>Zahodit opravy a spustit znovu</button></div>`;
-  box.querySelector("[data-rerun-cancel]").onclick = hideRerunConfirm;
-  box.querySelector("[data-rerun-confirm]").onclick = () => act(() => postRerun(projectId, step, corrections, fresh));
+    <button type="button" class="danger" data-rerun-confirm>Zahodit změny a spustit znovu</button></div>`;
+  box.querySelector("[data-rerun-cancel]").onclick = () => { hideRerunConfirm(); $("rerunStep")?.focus(); };
+  box.querySelector("[data-rerun-confirm]").onclick = () => act(async () => {
+    if (await canLeavePreview()) await postRerun(projectId, step, impact, fresh);
+  });
   box.hidden = false;
   box.querySelector("[data-rerun-cancel]").focus();
 }
 // fresh: the forced fresh rerun of a step that takes results over from earlier runs (step.fresh_rerun).
 async function rerunStep(projectId, step, fresh = false) {
   hideRerunConfirm();
+  if (!await canLeavePreview()) return;
   const impact = await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`);
-  if (impact.corrections) askRerunConfirm(projectId, step, impact.corrections, fresh);
-  else await postRerun(projectId, step, 0, fresh);
+  if (currentId !== projectId || selectedStep !== step.id) return;
+  if (impact.corrections || impact.layout) askRerunConfirm(projectId, step, impact, fresh);
+  else await postRerun(projectId, step, impact, fresh);
 }
-async function postRerun(projectId, step, corrections, fresh = false) {
+async function postRerun(projectId, step, impact, fresh) {
   try {
-    await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST", {discard_corrections: corrections, fresh});
+    await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST",
+              {discard_corrections: impact.corrections, discard_layout: impact.layout, fresh});
   } catch (e) {
-    // The corrections changed since the count was shown (another tab): ask again with the new count.
-    if (e.status === 409 && e.data && e.data.corrections) return askRerunConfirm(projectId, step, e.data.corrections, fresh);
+    if (e.status === 409 && typeof e.data?.corrections === "number" && (e.data.layout || e.data.corrections)
+        && currentId === projectId && selectedStep === step.id) return askRerunConfirm(projectId, step, e.data, fresh);
     throw e;
   }
   hideRerunConfirm();
-  toast(corrections ? `Krok „${step.label}“ se spouští znovu; ruční opravy jsou zahozené.` : `Krok „${step.label}“ se spouští znovu.`);
+  toast(`Krok „${step.label}“ se spouští znovu.`);
   await refresh();
 }
 
@@ -306,11 +334,15 @@ async function refresh() {
   }
 }
 
-function selectProject(id) {
-  if (id !== currentId) { selectedStep = null; previewKey = ""; hideRerunConfirm(); }
+async function selectProject(id) {
+  if (id !== currentId) {
+    if (!await canLeavePreview()) return false;
+    selectedStep = null; previewKey = ""; hideRerunConfirm();
+  }
   currentId = id;
   try { localStorage.setItem("ocrmaker.project", id); } catch {}
   renderProjects(); renderWorkspace();
+  return true;
 }
 
 function fillLanguages(select, value) {
@@ -337,7 +369,7 @@ async function createProject(event) {
     const project = await api("/projects", "POST", form);
     $("newDialog").close();
     await refresh();
-    selectProject(project.id);
+    await selectProject(project.id);
     toast(`Projekt „${project.name}“ je vytvořený.`);
   } finally {
     $("newSubmit").disabled = false;
@@ -456,12 +488,18 @@ function wireControls() {
   $("deleteProject").onclick = () => act(deleteProject);
   $("settingsProvider").onchange = () => fillModels(null);
   $("checkAi").onclick = checkAi;
-  $("runButton").onclick = () => act(async () => { await api(`/projects/${currentId}/run`, "POST"); await refresh(); });
-  $("exportButton").onclick = () => act(async () => { await api(`/projects/${currentId}/export`, "POST"); await refresh(); });
+  for (const action of ["run", "export"]) {
+    $(action + "Button").onclick = () => act(async () => {
+      if (!await canLeavePreview()) return;
+      await api(`/projects/${currentId}/${action}`, "POST");
+      await refresh();
+    });
+  }
   $("stopButton").onclick = () => act(async () => { await api(`/projects/${currentId}/stop`, "POST"); toast("Zpracování se zastavuje…"); });
   $("projectSearch").oninput = renderProjects;
   $("shutdown").onclick = () => act(async () => {
     if (!confirm("Vypnout aplikaci? Probíhající zpracování se zastaví, hotové kroky zůstanou uložené.")) return;
+    if (!await canLeavePreview()) return;
     await api("/application/shutdown", "POST");
     $("connection").textContent = "Aplikace je vypnutá"; $("connection").className = "connection offline";
   });
@@ -483,7 +521,7 @@ async function bootstrap() {
   let remembered = null;
   try { remembered = localStorage.getItem("ocrmaker.project"); } catch {}
   const initial = projects.find(p => p.id === remembered) || projects[0];
-  if (initial) selectProject(initial.id);
+  if (initial) await selectProject(initial.id);
   setInterval(refresh, POLL_INTERVAL);
 }
 document.addEventListener("DOMContentLoaded", bootstrap);

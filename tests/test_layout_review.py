@@ -200,12 +200,21 @@ def test_editing_after_approval_asks_to_discard_the_corrections_and_makes_the_la
     assert workflow.layout(pid)["process"] == [1] and workflow.layout(pid)["discards"] == 0
 
 
-def test_running_layout_again_starts_from_the_ai_without_the_edits(tmp_path, pdf):
+def test_running_layout_again_needs_confirmation_even_for_a_note_alone(tmp_path, pdf):
     workflow, provider, project = started(tmp_path, pdf)
     pid = project["id"]
     workflow.layout_note(pid, 1, "Záhlaví chybí.")
 
-    project = workflow.rerun(pid, "regions")
+    impact = workflow.rerun_impact(pid, "regions")
+    assert impact["corrections"] == 0
+    assert impact["layout"]["pages"] == impact["layout"]["notes"] == 1
+    assert "layout" not in workflow.rerun_impact(pid, "ocr")
+    with pytest.raises(ConfirmationRequired) as refused:
+        workflow.rerun(pid, "regions")
+    assert refused.value.layout == impact["layout"]
+    assert workflow.layout(pid)["pages"][1]["note"] == "Záhlaví chybí."
+
+    project = workflow.rerun(pid, "regions", discard_layout=impact["layout"])
 
     assert len(provider.requests_for(regions.PURPOSE)) == 4 and not provider.requests_for(regions.REDO_PURPOSE)
     assert project["layout"] == "waiting" and workflow.layout(pid)["pages"][1]["note"] == ""
@@ -222,6 +231,31 @@ def language_provider():
     return ScriptedProvider().on(regions.PURPOSE, READING).on(regions.REDO_PURPOSE, {"parts": [
         {"kind": "article", "title": "Oprava školy", "regions": kept("1a", "1b")},
         {"kind": "article", "title": "Nové knihy", "regions": kept("2a", "2b")}]})
+
+
+def test_rerun_checks_the_confirmed_layout_again_even_when_the_counts_match(client, workflow, pdf):
+    pid = workflow.create(pdf)["id"]
+    workflow.update_settings(pid, {"layout_auto_approve": False})
+    workflow.run(pid)
+    parts = workflow.layout(pid)["pages"][0]["parts"]
+    parts[0]["regions"][0]["locked"] = False
+    workflow.edit_layout(pid, 0, parts)
+    workflow.layout_note(pid, 1, "Bez záhlaví.")
+    rerun = f"/api/projects/{pid}/steps/prepare/rerun"
+    impact = client.get(rerun).json()["layout"]
+    assert (impact["pages"], impact["notes"]) == (2, 1)
+
+    workflow.layout_note(pid, 1, "Záhlaví ponechat.")
+    response = client.post(rerun, json={"discard_corrections": 0, "discard_layout": impact})
+    assert response.status_code == 409 and response.json()["corrections"] == 0
+    current = response.json()["layout"]
+    assert current != impact and current == client.get(rerun).json()["layout"]
+    assert workflow.layout(pid)["pages"][1]["note"] == "Záhlaví ponechat."
+
+    assert client.post(rerun, json={"discard_layout": current}).status_code == 202
+    workflow.wait(pid, timeout=120)
+    assert "layout" not in client.get(rerun).json()
+    assert workflow.layout(pid)["process"] == []
 
 
 def test_the_layout_editor_api_saves_edits_and_runs_rounds_and_approval(client, workflow, pdf):

@@ -7,11 +7,12 @@ class Conflict(RuntimeError):
 
 
 class ConfirmationRequired(Conflict):
-    """A rerun would discard manual corrections and the user has not confirmed how many."""
+    """The person has not confirmed the current manual work an operation would discard."""
 
-    def __init__(self, message: str, corrections: int):
+    def __init__(self, message: str, corrections: int, layout: dict | None = None):
         super().__init__(message)
         self.corrections = corrections
+        self.layout = layout
 
 
 class StepError(RuntimeError):

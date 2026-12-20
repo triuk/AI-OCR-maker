@@ -8,17 +8,23 @@ library, the server alone, and a Playwright script driving the system Chromium.
 From the checkout after setup, run the browser suite with the system Chromium and a temporary Playwright dependency.
 
 ```bash
-~/.local/share/ai-ocr-maker/tools/uv-0.13.6/uv run --with playwright python -m pytest -q -n 0 tests/test_ui.py
+~/.local/share/ai-ocr-maker/tools/uv-0.13.6/uv run --with playwright python -m pytest -q -n 0 tests/test_ui*.py
 ```
 
 The tests build a disposable library under pytest's temporary directory. They use generated PDFs, scripted
 answers and a loopback server on an allocated port. No existing library or model credentials are needed.
-Without Playwright the default Python suite skips the module. The browser suite covers the following paths.
+Without Playwright the default Python suite skips the browser modules. The browser suite covers the following paths.
 
 - Switch projects on a narrow touch display in dark mode, keep the selected step visible and retain
   keyboard focus when the project list refreshes.
 - Jump to the last and first pages of a 240-page PDF without loading every scan.
 - Edit a table word with the arrow keys and Enter, cancel with Esc and save with Ctrl+Enter.
+- Return to a draft after picking another word, handle a rejected save and check the crop in a small window.
+  Use arrows, Home and End on the tabs. Verify article numbers when the overlay colours repeat.
+- Scroll the legend in both directions. Check that the controls disappear when all items fit.
+- In **Rozvržení**, check that a rejected save blocks navigation and approval until resolved.
+  Check rerun warnings for layout changes even when there are no text corrections.
+  In **Pořadí**, Esc cancels and Enter commits. **Čistý sken** (S) hides the overlays in place.
 - In **Ruční kontrola → Poznámky**, create a note, change its bounds and reopen it.
 - Move between **Import** and **Rozvržení** with the same page and zoom. Press **B** for **Oblasti**,
   select an existing region or **Nová oblast**, then enter the left and top offsets, width and height in
@@ -27,7 +33,34 @@ Without Playwright the default Python suite skips the module. The browser suite 
 - Use **Oblasti** beside a page number to target that page at low zoom. To add a column to the same part,
   select an existing region and confirm with Enter. Open **Oblasti** again and choose **Nový sloupec za…**.
 
-For exploratory checks with project copies, use the separate procedure below.
+## Layout performance
+
+Run the following command from the checkout. The optional `--before` argument loads the editor from a
+trusted local Git revision in the same browser and application. The fast cases repeat two generated pages
+in the layout response. The optional `--real` case processes a separate generated 240-page PDF and navigates
+to its final page without intercepting page data. All AI responses are scripted.
+
+```bash
+PYTHONPATH=tests ~/.local/share/ai-ocr-maker/tools/uv-0.13.6/uv run --with playwright python benchmark/layout_browser.py --before fa45b82 --real
+```
+
+Compare the number of attached images and SVG elements separately from the number of image requests.
+Zoom and note edit timings are medians of five synchronous updates including layout. They exclude paint
+and network latency. Browser regressions check the mounted pages without imposing machine-specific timings.
+
+Local Chromium at 1440 × 920, 20 December 2026. Each cell compares `fa45b82` → the editor after the
+rendering change. Opening measures one click through the first scan decode. The editor already loaded
+images lazily, so the main saving was the number of attached images and SVG elements. The repeated
+pages have four regions each. Each page of the separate 240-page PDF has one region.
+
+| Document | Attached scans | SVG elements | Initial image requests | Open (ms) | Zoom (ms) | Edit note (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| 2 pages | 2 → 2 | 146 → 146 | 2 → 2 | 124 → 147 | 3.1 → 3.7 | 1.3 → 0.8 |
+| 240 repeated | 240 → 2 | 17,520 → 146 | 2 → 2 | 788 → 168 | 210.6 → 14.2 | 7.3 → 2.6 |
+| 500 repeated | 500 → 2 | 36,500 → 146 | 2 → 2 | 1,680 → 251 | 355.8 → 20.2 | 11.1 → 4.4 |
+| 240-page PDF | 240 → 2 | 4,560 → 38 | 2 → 2 | 530 → 199 | 92.1 → 15.9 | 4.5 → 2.4 |
+
+## Exploratory checks with project copies
 
 ## 1. A scratch library with a copy of a project
 

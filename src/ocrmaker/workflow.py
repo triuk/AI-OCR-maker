@@ -144,14 +144,16 @@ class Workflow:
         return self._operate(project_id, lambda: self._plan_export(project_id), operation="export")
 
     def rerun(self, project_id: str, step_id: str, *, discard_corrections: int | None = None,
-              fresh: bool = False) -> dict:
+              discard_layout: dict | None = None, fresh: bool = False) -> dict:
         """Invalidate a step and every later step, then run again from it.
 
-        If manual corrections would be discarded, their count must be passed as discard_corrections,
-        otherwise ConfirmationRequired is raised and nothing changes. fresh (the forced fresh rerun of a step with
-        `Step.fresh_rerun`) also empties the step's cache, so it takes nothing over from earlier runs.
+        Pass the manual correction count and layout impact from rerun_impact as discard_corrections and
+        discard_layout when the rerun discards them. Otherwise ConfirmationRequired is raised and nothing
+        changes. A forced fresh rerun (`Step.fresh_rerun`) also empties the step's cache, so it takes nothing
+        over from earlier runs.
         """
-        return self._operate(project_id, lambda: self._plan_rerun(project_id, step_id, discard_corrections, fresh),
+        return self._operate(project_id, lambda: self._plan_rerun(project_id, step_id, discard_corrections,
+                                                                  discard_layout, fresh),
                              operation="rerun")
 
     def remove_text_layer(self, project_id: str) -> dict:
@@ -175,8 +177,8 @@ class Workflow:
                              operation="layout_approval")
 
     def start(self, project_id: str, operation: str = "run", **options) -> dict:
-        """Start run, export, rerun (with step_id, discard_corrections, fresh), remove_text_layer, layout_round or
-        layout_approval in the background.
+        """Start run, export, rerun (with step_id, discard_corrections, discard_layout, fresh), remove_text_layer,
+        layout_round or layout_approval in the background.
 
         Refusals (a run in progress, a needed confirmation, nothing to run) are raised here, synchronously.
         """
@@ -222,11 +224,20 @@ class Workflow:
             return project_id in self._active
 
     def rerun_impact(self, project_id: str, step_id: str) -> dict:
-        """What a rerun of the step would invalidate: the step ids and the number of manual corrections lost."""
+        """Steps to invalidate, manual corrections lost and, if affected, layout edits (pages include note-only)."""
         index = self._step_index(step_id)
         self.store.get(project_id)
         corrections = len(self.store.corrections(project_id)) if index < FIRST_MANUAL else 0
-        return {"corrections": corrections, "steps": list(STEP_IDS[index:])}
+        steps = list(STEP_IDS[index:])
+        impact: dict = {"corrections": corrections, "steps": steps}
+        if REGIONS_STEP in steps:
+            edits = self.store.layout_edits(project_id)
+            if edits["pages"]:
+                layout = layout_review.discard_impact(edits, self._layout_data(project_id)["pages"],
+                                                     self._prepared_pages(project_id))
+                if layout:
+                    impact["layout"] = layout
+        return impact
 
     # Results and diagnostics -------------------------------------------------------------------------
 
@@ -543,14 +554,19 @@ class Workflow:
         return lambda run_id, stop: self._run_sequence(project_id, run_id, stop, STEPS[FIRST_MANUAL:])
 
     def _plan_rerun(self, project_id: str, step_id: str, discard_corrections: int | None = None,
-                    fresh: bool = False, *, intervention: bool = True) -> Callable[[str, threading.Event], None]:
+                    discard_layout: dict | None = None, fresh: bool = False, *,
+                    intervention: bool = True) -> Callable[[str, threading.Event], None]:
         """intervention: the person asked for the rerun (logged); False when it is part of another operation."""
         index = self._step_index(step_id)
-        corrections = self.rerun_impact(project_id, step_id)["corrections"]
-        if corrections and discard_corrections != corrections:
-            raise ConfirmationRequired(
-                f"Opakování kroku zahodí {corrections} "
-                f"{_plural(corrections, 'ruční opravu', 'ruční opravy', 'ručních oprav')}.", corrections)
+        impact = self.rerun_impact(project_id, step_id)
+        corrections, layout = impact["corrections"], impact.get("layout")
+        if (corrections and discard_corrections != corrections) or (layout and discard_layout != layout):
+            losses = []
+            if corrections:
+                losses.append(f"{corrections} {_plural(corrections, 'ruční opravu', 'ruční opravy', 'ručních oprav')}")
+            if layout:
+                losses.append("ruční úpravy rozvržení včetně poznámek")
+            raise ConfirmationRequired("Opakování kroku zahodí " + " a ".join(losses) + ".", corrections, layout)
         if not self.steps:
             raise ValueError("Pracovní postup zatím neobsahuje žádný proveditelný krok.")
 

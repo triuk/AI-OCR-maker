@@ -1,9 +1,8 @@
 "use strict";
 // Layout (regions) step: the layout editor, the manual half of Layout (ADR 0006, issue #20). All pages lie under
-// each other in one scroller; the person moves, resizes, draws, orders, locks and notes layout regions, every edit is
-// saved to the server at once (the server is the only store) and "Zpracovat" sends the unlocked pages to the AI
-// again, "Schválit" approves the layout and the run goes on. It is a port of a throwaway prototype; the
-// interaction code is kept as it was approved.
+// each other in one scroller; only the nearby scans and overlays are mounted. The server stores each edit.
+// Failed saves stay in the editor until corrected, retried or discarded. "Výběr pro AI" previews the pages
+// to process again (unlocked regions or notes). "Schválit" approves the whole layout and the run goes on.
 //
 // Geometry: boxes are [x0, y0, x1, y1] in the 0..1000 grid (a fraction of the whole page on both axes), so the page
 // image maps to them directly. A page is one row of regions in reading order; consecutive regions with the same
@@ -72,7 +71,7 @@
   // ------------------------------------------------------------------ editor
   const GRID = 1000, MIN = 8, OVERLAP_MIN = 3, EDGE = 6, SLOP = 4, SAVE_DELAY = 300, NOTE_DELAY = 600;
   const KIND_KEYS = ["article", "header", "footer", "ad"];
-  const KIND_NAME = {article: "článek", header: "záhlaví", footer: "patička", ad: "inzerát"};
+  const KIND_NAME = {article: "článek", header: "záhlaví", footer: "zápatí", ad: "inzerát"};
   const ROTATIONS = ["0", "90", "180", "270"];
   const NS = "http://www.w3.org/2000/svg";
 
@@ -80,7 +79,7 @@
   const r2 = v => Math.round(v * 100) / 100;
   const count = (n, forms) => `${n} ${n === 1 ? forms[0] : n >= 2 && n <= 4 ? forms[1] : forms[2]}`;
   const PROBLEMS = ["problém", "problémy", "problémů"];
-  const UNLOCKED = ["odemčený box", "odemčené boxy", "odemčených boxů"];
+  const UNLOCKED = ["odemčená oblast", "odemčené oblasti", "odemčených oblastí"];
   const CANCELLED = Symbol("cancelled");
   const center = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
   function intersection(a, b) {
@@ -247,15 +246,17 @@
   }
 
   const hueOf = ordinal => (ordinal * 137.5 + 15) % 360;
-  function tools(r, selected, g) {
-    const [x0, y0, x1, y1] = r.box, sx = g.W / GRID, sy = g.H / GRID;
-    const px0 = x0 * sx, py0 = y0 * sy, px1 = x1 * sx, py1 = y1 * sy;
-    const inside = px1 - px0 >= 76 && py1 - py0 >= 28;
-    if (!inside && !selected) return null;
-    let y = inside ? py0 + 3 : py0 - 19;
-    if (!inside && py0 < 20) y = py1 + 3;
-    const lockX = inside ? px1 - 19 : px1 - 16;
-    return {lock: {x: lockX, y, s: 16}, orient: {x: lockX - 19, y, s: 16}};
+  // Use the nearest empty margin before covering any print. Occupied rectangles include
+  // other labels so even at small zoom neighbouring columns don't share a control.
+  function marginY(x, width, top, bottom, height, occupied) {
+    for (const y of [top - 22, bottom + 5]) {
+      if (y < 0 || y + 17 > height) continue;
+      const rect = [x, y, x + width, y + 17];
+      if (occupied.some(other => intersection(rect, other))) continue;
+      occupied.push(rect);
+      return y;
+    }
+    return null;
   }
   const within = (t, px, py) => px >= t.x && px <= t.x + t.s && py >= t.y && py <= t.y + t.s;
 
@@ -285,21 +286,22 @@
     <tr><td><kbd>Ctrl</kbd> + <kbd>kolečko</kbd></td><td>zoom ke kurzoru</td></tr>
     <tr><td><kbd>mezerník</kbd> + tažení, prostřední tlačítko</td><td>posun plochy</td></tr>
     <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>další / předchozí problém</td></tr>
-    <tr class="sect"><td colspan="2">Boxy</td></tr>
+    <tr class="sect"><td colspan="2">Oblasti</td></tr>
     <tr><td><kbd>B</kbd> · Oblasti</td><td>Vyberte oblast nebo zadejte rozměry nové části. Enter potvrdí výběr či změny, Esc je zruší. Pro další sloupec vyberte oblast, potvrďte ji a v nabídce Oblasti zvolte Nový sloupec.</td></tr>
-    <tr><td>tažení boxu / hrany / rohu</td><td>posun / změna velikosti (bez přichycování)</td></tr>
-    <tr><td><kbd>Shift</kbd> při tažení</td><td>soused uhne (hranice sloupců se posune, box se odsune); bez Shiftu je překryv jen varování</td></tr>
-    <tr><td>tažení na prázdném místě</td><td>nový box: za vybraný jako další sloupec téže části, bez výběru nová část pod boxem nad ním</td></tr>
-    <tr><td><kbd>Del</kbd></td><td>smazat vybraný box</td></tr>
+    <tr><td>tažení oblasti / hrany / rohu</td><td>posun / změna velikosti (bez přichycování)</td></tr>
+    <tr><td><kbd>Shift</kbd> při tažení</td><td>sousední oblast se posune; bez Shiftu je překryv jen varování</td></tr>
+    <tr><td>tažení na prázdném místě</td><td>nová oblast za vybranou jako další sloupec téže části, bez výběru nová část pod předchozí oblastí</td></tr>
+    <tr><td><kbd>Del</kbd></td><td>smazat vybranou oblast</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>zpět / znovu (po stranách)</td></tr>
-    <tr><td><kbd>L</kbd> nebo ikonka zámku</td><td>zamčeno (plná čára) / odemčeno (čárkovaně, výrazná barva); nový box je zamčený</td></tr>
-    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>článek / záhlaví / patička / inzerát. Na české klávesnici pište číslice se Shiftem nebo na numerické klávesnici.</td></tr>
-    <tr><td><kbd>R</kbd> nebo šipka na boxu</td><td>otočit o 90° (<kbd>Shift</kbd>+<kbd>R</kbd> = písmena pod sebou)</td></tr>
+    <tr><td><kbd>L</kbd> nebo ikonka zámku</td><td>zamčeno (plná čára) / odemčeno (čárkovaně, výrazná barva); nová oblast je zamčená</td></tr>
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>článek / záhlaví / zápatí / inzerát. Na české klávesnici pište číslice se Shiftem nebo na numerické klávesnici.</td></tr>
+    <tr><td><kbd>R</kbd> nebo šipka na oblasti</td><td>otočit o 90° (<kbd>Shift</kbd>+<kbd>R</kbd> = písmena pod sebou)</td></tr>
     <tr class="sect"><td colspan="2">Pořadí čtení</td></tr>
-    <tr><td><kbd>O</kbd></td><td>režim Pořadí: klik = další část, <kbd>Shift</kbd>+klik = další sloupec téže části, <kbd>Backspace</kbd> krok zpět, <kbd>Enter</kbd>/<kbd>Esc</kbd> konec</td></tr>
-    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd></td><td>posunout vybraný box o místo v pořadí</td></tr>
+    <tr><td><kbd>O</kbd></td><td>režim Pořadí: klik = další část, <kbd>Shift</kbd>+klik = další sloupec téže části, <kbd>Backspace</kbd> krok zpět, <kbd>Enter</kbd> potvrdit, <kbd>Esc</kbd> zahodit</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd></td><td>posunout vybranou oblast o místo v pořadí</td></tr>
     <tr><td><kbd>J</kbd></td><td>část pokračuje předchozí částí (↪)</td></tr>
     <tr><td><kbd>A</kbd></td><td>zobrazit / skrýt šipky pořadí</td></tr>
+    <tr><td><kbd>S</kbd></td><td>čistý sken bez překryvu, dalším stiskem zpět k úpravám</td></tr>
     <tr class="sect"><td colspan="2">Jiné</td></tr>
     <tr><td><kbd>?</kbd></td><td>tato nápověda · <kbd>Esc</kbd> zavře</td></tr></table>
     <div class="legend"><span>Štítek <b>3a</b> = část 3, 1. sloupec</span><span>plná šipka = uvnitř části, čárkovaná = mezi částmi</span><span>barva = část, černý štítek = druh</span></div>`;
@@ -315,18 +317,27 @@
         <span class="le-zoombox"><button type="button" data-act="zout" title="Oddálit (−)" aria-label="Oddálit">−</button><button type="button" data-act="zfit" title="Na šířku okna (0)" aria-label="Na šířku okna"></button><button type="button" data-act="zin" title="Přiblížit (+)" aria-label="Přiblížit">+</button></span>
         <button type="button" data-act="whole">Celá stránka</button>
         <button type="button" data-act="actual" title="Pixel obrazu na pixel obrazovky">1 : 1</button>
+        <button type="button" data-act="clean" aria-pressed="false" aria-keyshortcuts="S" title="Zobrazit samotný sken bez oblastí (S)">Čistý sken</button>
         <button type="button" data-act="area" title="Přidat nebo upravit oblast pomocí klávesnice" aria-haspopup="dialog" aria-keyshortcuts="B">Oblasti <kbd>B</kbd></button>
         <button type="button" data-act="order" title="Zadat pořadí čtení klikáním (O)">Pořadí <kbd>O</kbd></button>
-        <button type="button" data-act="process" title="Co by se poslalo AI">Zpracovat</button>
-        <button type="button" data-act="approve" class="primary" title="Schválit rozvržení celého dokumentu">Schválit</button>
-        <button type="button" data-act="help" title="Zkratky (?)" aria-label="Nápověda ke klávesovým zkratkám">?</button>
+        <span class="le-actions">
+          <button type="button" data-act="process" aria-haspopup="dialog" title="Zkontrolovat výběr stran před odesláním">Výběr pro AI</button>
+          <button type="button" data-act="approve" class="primary" title="Schválit rozvržení celého dokumentu"></button>
+          <button type="button" data-act="help" aria-haspopup="dialog" title="Zkratky (?)" aria-label="Nápověda ke klávesovým zkratkám">?</button>
+        </span>
       </header>
       <div class="le-status" hidden></div>
+      <div class="le-save-error" role="alert" hidden>
+        <span></span>
+        <button type="button" data-act="locate">Přejít na stranu</button>
+        <button type="button" data-act="retry">Uložit znovu</button>
+        <button type="button" data-act="revert">Zahodit změnu</button>
+      </div>
       <div class="le-wrap">
         <div class="le-orderbar" hidden></div>
         <div class="le-scroller" tabindex="0" role="region" aria-label="Rozvržení dokumentu"><div class="le-pages"></div></div>
-        <div class="le-process le-panel" hidden></div>
-        <div class="le-help le-panel" hidden></div>
+        <div class="le-process le-panel" role="dialog" aria-label="Výběr pro AI" hidden></div>
+        <div class="le-help le-panel" role="dialog" aria-label="Zkratky" tabindex="-1" hidden></div>
         <div class="le-toast" hidden></div>
       </div>
     </div>`;
@@ -334,20 +345,21 @@
     const $ = selector => root.querySelector(selector);
     const button = act => $(`[data-act="${act}"]`);
     const scroller = $(".le-scroller"), pagesEl = $(".le-pages");
-    $(".le-help").innerHTML = HELP;
+    $(".le-help").innerHTML = HELP + '<div class="le-panel-actions"><button type="button">Zavřít</button></div>';
+    $(".le-help button").onclick = closePanels;
 
     // ---------------------------------------------------------------- state
     let S = [];                       // per page state (see fromServer)
-    let saved = [];                   // per page: the parts the server holds
     let proposalSig = [];             // per page: the signature of the AI's proposal
-    let info = [];                    // per page {el, canvas, svg, img, W, H}
-    let viewport;
+    let info = [];                    // lightweight page slots, preserving controls and focus
+    const mounted = new Set();        // pages that currently own an image and an SVG
+    let viewport, clean = false;
     let sel = null, hover = null, space = false, ptr = null, orderMode = null, flash = null;
     let undoStack = [], redoStack = [], problemCursor = null, arrows = true, panel = null, toastTimer = 0;
     let readOnly = !!project.running || !!srv.running, wasRunning = readOnly, approvalAccepted = false;
     let reloading = false, disposed = false;
-    const pendingParts = new Map(), noteDirty = new Set(), timers = {}, noteTimers = {}, chains = {};
-    let inflight = 0;
+    const pendingParts = new Map(), noteDirty = new Set(), timers = {}, noteTimers = {};
+    const failures = new Map(), saving = new Map();
 
     const pageNo = i => srv.pages[i].index;
     const isEdited = i => signature(S[i]) !== proposalSig[i];
@@ -418,65 +430,110 @@
       updateTop();
     }
     function scheduleSave(i) {
+      if (failures.get(i)?.field === "parts") clearFailure(i);
       // The next drag may already be changing the live boxes when the timer fires.
       pendingParts.set(i, toServer(S[i]));
       clearTimeout(timers[i]);
       timers[i] = setTimeout(() => persist(i), SAVE_DELAY);
     }
     function scheduleNote(i) {
+      if (failures.get(i)?.field === "note") clearFailure(i);
       noteDirty.add(i);
       clearTimeout(noteTimers[i]);
       noteTimers[i] = setTimeout(() => persist(i), NOTE_DELAY);
     }
-    // One page's saves run one after another: its layout, then its note.
+    // Keep failed work pending. Only a correction or an explicit retry may send it again.
+    function clearFailure(i) {
+      failures.delete(i);
+      updateHead(i);
+      updateTop();
+    }
+    function showFailure() {
+      const el = $(".le-save-error");
+      el.hidden = !failures.size;
+      if (el.hidden) return;
+      const [i, {field, message}] = failures.entries().next().value;
+      const note = field === "note";
+      el.querySelector("span").textContent = `Strana ${pageNo(i) + 1} · ${note ? "poznámka neuložena" : "rozvržení neuloženo"}. ${message}`;
+      button("locate").onclick = () => {
+        if (note) info[i].note.focus();
+        else { ensureVisible(i); scroller.focus({preventScroll: true}); }
+      };
+      button("retry").onclick = () => {
+        if (!allowEdit()) return;
+        clearFailure(i);
+        persist(i);
+      };
+      button("revert").onclick = () => {
+        if (!confirm(`Zahodit neuložené změny ${note ? "poznámky" : "oblastí"} na straně ${pageNo(i) + 1}?`)) return;
+        if (note) {
+          noteDirty.delete(i);
+          info[i].note.value = S[i].note = srv.pages[i].note || "";
+          info[i].grow();
+        } else {
+          pendingParts.delete(i);
+          if (ptr?.page === i) ptr = null;
+          if (sel?.page === i) sel = null;
+          if (orderMode?.page === i) cancelOrder();
+          S[i] = fromServer(srv.pages[i].parts, S[i].note);
+          undoStack = undoStack.filter(entry => entry.page !== i);
+          redoStack = redoStack.filter(entry => entry.page !== i);
+          renderPage(i);
+        }
+        clearFailure(i);
+        persist(i);
+      };
+    }
+    // One writer per page. A changed value arriving during the PUT stays in the queue.
     function persist(i) {
       clearTimeout(timers[i]); clearTimeout(noteTimers[i]);
-      chains[i] = (chains[i] || Promise.resolve()).then(() => saveNow(i));
-      return chains[i];
+      if (saving.has(i) || failures.has(i) || (!pendingParts.has(i) && !noteDirty.has(i))) return;
+      saving.set(i, saveNow(i).finally(() => saving.delete(i)));
     }
     async function saveNow(i) {
-      inflight++;
-      try {
+      while (pendingParts.has(i) || noteDirty.has(i)) {
         const parts = pendingParts.get(i);
-        if (parts) {
-          pendingParts.delete(i);
-          try {
-            const view = await put(`/pages/${pageNo(i)}`, {parts});
-            saved[i] = view.parts;
-            savedView(i, view);
-          } catch (e) {
-            approvalAccepted = false;
-            if (e !== CANCELLED) toast(e.message);
-            revertPage(i);
+        const text = S[i].note, field = parts ? "parts" : "note";
+        const current = () => parts ? pendingParts.get(i) === parts : S[i].note === text;
+        try {
+          const path = `/pages/${pageNo(i)}`;
+          const view = parts ? await put(path, {parts}) : await put(path + "/note", {text});
+          srv.pages[i][field] = view[field];
+          if (current()) {
+            if (parts) pendingParts.delete(i);
+            else noteDirty.delete(i);
           }
+          savedView(i, view);
+        } catch (e) {
+          if (!current() && e !== CANCELLED) continue;
+          approvalAccepted = false;
+          failures.set(i, {field, message: e === CANCELLED ? "Potvrzení bylo zrušeno." : e.message});
+          if (!disposed) { closePanels(); updateHead(i); updateTop(); }
+          break;
         }
-        if (noteDirty.delete(i)) {
-          try {
-            savedView(i, await put(`/pages/${pageNo(i)}/note`, {text: S[i].note}));
-          } catch (e) {
-            approvalAccepted = false;
-            if (e !== CANCELLED) toast(e.message);
-          }
-        }
-      } finally {
-        inflight--;
-        if (!disposed && info[i]) renderNotices(i);
       }
-    }
-    // The server did not take the page's layout: show what it holds.
-    function revertPage(i) {
-      if (disposed) return;
-      pendingParts.delete(i);
-      if (ptr?.page === i) ptr = null;
-      S[i] = fromServer(saved[i], S[i].note);
-      if (sel && sel.page === i) sel = null;
-      renderPage(i); updateHead(i); updateTop();
+      if (!disposed) renderNotices(i);
     }
     async function flush() {
-      for (const i of new Set([...pendingParts.keys(), ...noteDirty])) persist(i);
-      await Promise.all(Object.values(chains));
+      // Include edits on other pages made while waiting for an earlier save.
+      while (busy()) {
+        for (const i of new Set([...pendingParts.keys(), ...noteDirty])) persist(i);
+        if (!saving.size) {
+          if (!disposed) button("locate").focus();
+          return false;
+        }
+        await Promise.all(saving.values());
+      }
+      return true;
     }
-    const busy = () => pendingParts.size > 0 || noteDirty.size > 0 || inflight > 0;
+    async function beforeLeave() {
+      if (!await flush()) return false;
+      if (!orderMode?.clicks.length) return true;
+      hint("Potvrďte pořadí klávesou Enter nebo ho zrušte klávesou Esc.");
+      scroller.focus();
+      return false;
+    }
+    const busy = () => pendingParts.size > 0 || noteDirty.size > 0 || saving.size > 0;
 
     // ---------------------------------------------------------------- undo (per page snapshots)
     function commit(i, mutate) {
@@ -537,7 +594,7 @@
       $(".le-orderbar").hidden = true;
       if (save && om.clicks.length) {
         if (commit(om.page, ps => { const o = applyOrder(ps, om.clicks); ps.regions = o.regions; ps.parts = o.parts; ps.pnid = o.pnid; })) {
-          hint(`Pořadí strany ${pageNo(om.page) + 1} uloženo (oklikáno ${om.clicks.length}).`);
+          hint(`Pořadí strany ${pageNo(om.page) + 1} změněno.`);
         }
       }
       renderAll();
@@ -546,8 +603,8 @@
     function updateOrderBar() {
       const bar = $(".le-orderbar"), n = S[orderMode.page].regions.length;
       bar.hidden = false;
-      bar.innerHTML = `<b>Pořadí strany ${pageNo(orderMode.page) + 1}</b><span>oklikáno ${orderMode.clicks.length} z ${n} · klik = další část · Shift+klik = další sloupec téže části · Backspace / Ctrl+Z = krok zpět, Ctrl+Shift+Z = znovu</span>
-        <button type="button" data-act="done">Hotovo <kbd>Enter</kbd></button><button type="button" data-act="discard">Zahodit</button>`;
+      bar.innerHTML = `<b>Pořadí strany ${pageNo(orderMode.page) + 1}</b><span>vybráno ${orderMode.clicks.length} z ${n} · klik = další část · Shift+klik = další sloupec téže části · Backspace / Ctrl+Z = krok zpět, Ctrl+Shift+Z = znovu</span>
+        <button type="button" data-act="done">Hotovo <kbd>Enter</kbd></button><button type="button" data-act="discard">Zahodit <kbd>Esc</kbd></button>`;
     }
     $(".le-orderbar").addEventListener("click", e => {
       const act = e.target.closest("button")?.dataset.act;
@@ -558,7 +615,7 @@
       if (i !== orderMode.page) { hint(`Pořadí se teď zadává pro stranu ${pageNo(orderMode.page) + 1} (Enter = hotovo).`); return; }
       const h = hitTest(i, px, py, true);
       if (!h) return;
-      if (orderMode.clicks.some(c => c.id === h.id)) { hint("Tento box už je v pořadí (Backspace = krok zpět)."); return; }
+      if (orderMode.clicks.some(c => c.id === h.id)) { hint("Tato oblast už je v pořadí (Backspace = krok zpět)."); return; }
       orderMode.clicks.push({id: h.id, join: e.shiftKey && orderMode.clicks.length > 0});
       orderMode.redo = [];
       updateOrderBar();
@@ -568,7 +625,7 @@
     // ---------------------------------------------------------------- operations on the selected region
     function withSelected(fn) {
       const r = selectedRegion();
-      if (!r) { hint("Nejdřív vyberte box."); return; }
+      if (!r) { hint("Nejdřív vyberte oblast."); return; }
       commit(sel.page, ps => fn(ps, regionOf(ps, sel.id)));
     }
     const setKind = kind => withSelected((ps, r) => { ps.parts[r.part].kind = kind; });
@@ -592,7 +649,7 @@
     // neighbour part; a column of a multi-column part leaves its part and becomes a part of its own.
     function moveInOrder(dir) {
       const r = selectedRegion();
-      if (!r) { hint("Nejdřív vyberte box."); return; }
+      if (!r) { hint("Nejdřív vyberte oblast."); return; }
       commit(sel.page, ps => {
         const list = ps.regions, i = indexOf(ps, sel.id), j = i + dir;
         if (j < 0 || j >= list.length) return;
@@ -614,9 +671,22 @@
       renderPage(sel.page);
     }
     function updateAreaButtons() {
-      for (const control of root.querySelectorAll('[data-act="area"], .le-page-area')) {
-        control.disabled = readOnly || !!orderMode;
+      button("clean").disabled = !!orderMode;
+      button("process").disabled = readOnly || failures.size > 0 || !!orderMode;
+      button("approve").disabled = button("process").disabled || srv.state === "approved";
+      for (const control of root.querySelectorAll('[data-act="area"], .le-page-area, .reset')) {
+        control.disabled = readOnly || !!orderMode || clean;
       }
+    }
+    function toggleClean() {
+      if (orderMode || ptr) return;
+      clean = !clean;
+      hover = null;
+      button("clean").setAttribute("aria-pressed", String(clean));
+      button("clean").classList.toggle("on", clean);
+      button("clean").title = clean ? "Zpět k oblastem (S)" : "Zobrazit samotný sken bez oblastí (S)";
+      renderAll();
+      updateTop();
     }
     function editRegion(i = viewport.page()) {
       if (readOnly || orderMode || ptr) return;
@@ -626,7 +696,7 @@
       const areas = ps.regions.map(r => ({label: `${lab[r.id].label} · ${KIND_NAME[ps.parts[r.part].kind]}`, bbox: r.box.slice()}));
       if (selected >= 0) areas.push({label: `Nový sloupec za ${lab[sel.id].label}`});
       window.ocrmaker.editArea({
-        container: root, title: `Oblasti na straně ${pageNo(i) + 1}`, image: info[i].img.src, min: MIN,
+        container: root, title: `Oblasti na straně ${pageNo(i) + 1}`, image: pageImage(i), min: MIN,
         areas, selected,
         apply(bbox, index) {
           if (disposed || readOnly || ps !== S[i]) return;
@@ -672,13 +742,40 @@
     }
 
     // ---------------------------------------------------------------- view: sizes and zoom
+    const pageImage = i => apiUrl(`/projects/${project.id}/pages/${pageNo(i)}/image?prepared=true`);
+    function showPages(centre, first, last) {
+      for (const i of mounted) {
+        if (first <= i && i <= last) continue;
+        info[i].canvas.replaceChildren();
+        info[i].svg = null;
+        mounted.delete(i);
+      }
+      for (let i = first; i <= last; i++) {
+        if (mounted.has(i)) continue;
+        const g = info[i];
+        const image = new Image();
+        image.alt = `Strana ${pageNo(i) + 1}`;
+        image.draggable = false;
+        image.decoding = "async";
+        image.src = pageImage(i);
+        g.svg = document.createElementNS(NS, "svg");
+        g.canvas.append(image, g.svg);
+        mounted.add(i);
+        renderPage(i);
+      }
+    }
     function layoutSizes(width, label, actual) {
+      const notes = [];
       for (const [i, g] of info.entries()) {
         const p = srv.pages[i];
         g.W = actual ? p.raster_width : width;
         g.H = g.W * p.raster_height / p.raster_width;
         g.canvas.style.width = `${g.W}px`; g.canvas.style.height = `${g.H}px`;
+        if (g.note.value) { g.note.style.height = "auto"; notes.push(g.note); }
       }
+      // Measure wrapped notes together, without forcing a layout for every page.
+      const heights = notes.map(note => note.scrollHeight + 2);
+      notes.forEach((note, i) => { note.style.height = `${heights[i]}px`; });
       button("zfit").textContent = label;
       renderAll();
     }
@@ -696,7 +793,9 @@
     // ---------------------------------------------------------------- rendering
     function renderPage(i) {
       const g = info[i];
-      if (!g) return;
+      if (!g?.svg) return;
+      g.svg.toggleAttribute("hidden", clean);
+      if (clean) return;
       const v = viewOf(i), W = g.W, H = g.H, sx = W / GRID, sy = H / GRID;
       const lab = labels(v.regions), om = orderMode && orderMode.page === i ? orderMode : null;
       const clicked = om ? new Set(om.clicks.map(c => c.id)) : null;
@@ -721,11 +820,19 @@
         for (let k = 0; k + 1 < v.regions.length; k++) {
           const a = v.regions[k], b = v.regions[k + 1];
           if (om && (!clicked.has(a.id) || !clicked.has(b.id)) && clicked.size) { if (!clicked.has(a.id)) continue; }
-          const [ax, ay] = center(px(a.box)), [bx, by] = center(px(b.box));
+          const from = px(a.box), to = px(b.box);
+          let [ax, ay] = center(from), [bx, by] = center(to);
           const same = a.part === b.part, hue = hueOf(lab[a.id].ordinal);
           const len = Math.hypot(bx - ax, by - ay);
           if (len < 14) continue;
-          const ux = (bx - ax) / len, uy = (by - ay) / len, ex = bx - ux * 7, ey = by - uy * 7;
+          // Clip to the edges of the two regions instead of drawing over their text.
+          const ux = (bx - ax) / len, uy = (by - ay) / len;
+          const radius = r => Math.min((r[2] - r[0]) / Math.abs(ux), (r[3] - r[1]) / Math.abs(uy)) / 2;
+          const start = radius(from), end = radius(to);
+          if (len - start - end < 10) continue;
+          ax += start * ux; ay += start * uy;
+          bx -= end * ux; by -= end * uy;
+          const ex = bx - ux * 7, ey = by - uy * 7;
           const col = same ? `hsl(${hue},70%,32%)` : "#555";
           const cont = !same && v.parts[b.part].cont;
           out += `<g pointer-events="none" opacity=".85"><line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="${cont ? 3 : 1.8}"${same ? "" : ' stroke-dasharray="7 5"'}/>
@@ -741,23 +848,32 @@
           <text x="${x0 + 2}" y="${Math.max(11, y0 - 3)}" fill="#d32020">nepokryto</text>`;
       }
       // badges, tools, order overlay
+      const occupied = v.regions.map(r => px(r.box));
+      g.tools = new Map();
       for (const r of v.regions) {
         const [x0, y0, x1, y1] = px(r.box), hue = hueOf(lab[r.id].ordinal), part = v.parts[r.part], isSel = selRegion === r;
         const first = v.regions.find(x => x.part === r.part) === r;
         const label = lab[r.id].label + (first && part.cont && lab[r.id].ordinal > 1 ? " ↪" : "");
         const bw = label.length * 7.4 + 10;
-        out += `<g pointer-events="none"><rect x="${x0 + 3}" y="${y0 + 3}" width="${bw}" height="17" rx="5" fill="hsl(${hue},62%,34%)"/>
-          <text x="${x0 + 8}" y="${y0 + 15.5}" fill="#fff">${esc(label)}</text>`;
-        if (part.kind !== "article") {
-          const name = KIND_NAME[part.kind], kw = name.length * 6.2 + 10;
-          out += `<rect x="${x0 + 3 + bw + 3}" y="${y0 + 3}" width="${kw}" height="17" rx="5" fill="#2b2b2b"/><text x="${x0 + 3 + bw + 8}" y="${y0 + 15}" fill="#fff" style="font-size:11px;font-weight:500">${name}</text>`;
+        const name = part.kind === "article" ? "" : KIND_NAME[part.kind];
+        const kw = name ? name.length * 6.2 + 10 : 0;
+        const x = clamp(x0 + 3, 0, W - bw - kw - 3);
+        const y = marginY(x, bw + kw + 3, y0, y1, H, occupied) ?? Math.min(y0 + 3, H - 17);
+        out += `<g pointer-events="none" transform="translate(${x},${y})"><rect width="${bw}" height="17" rx="5" fill="hsl(${hue},62%,34%)"/>
+          <text x="5" y="12.5" fill="#fff">${esc(label)}</text>`;
+        if (name) {
+          out += `<rect x="${bw + 3}" width="${kw}" height="17" rx="5" fill="#2b2b2b"/><text x="${bw + 8}" y="12" fill="#fff" style="font-size:11px;font-weight:500">${name}</text>`;
         }
         out += `</g>`;
-        const t = om || readOnly ? null : tools(r, isSel, g);
-        if (t) {
+        const right = clamp(x1 - 19, 20, W - 17);
+        const free = om || readOnly ? null : marginY(right - 19, 35, y0, y1, H, occupied);
+        if (!om && !readOnly && (free != null || isSel)) {
+          const row = free ?? clamp(y1 - 21, 1, H - 17);
+          const t = {lock: {x: right, y: row, s: 16}, orient: {x: right - 19, y: row, s: 16}};
+          g.tools.set(r.id, t);
           for (const [key, icon] of [["lock", lockIcon(r.locked, t.lock.x, t.lock.y)], ["orient", orientIcon(r.orientation, t.orient.x, t.orient.y)]]) {
             const q = t[key];
-            out += `<rect x="${q.x - 1}" y="${q.y - 1}" width="${q.s + 2}" height="${q.s + 2}" rx="4" fill="rgba(255,255,255,.92)" stroke="hsl(${hue},62%,34%)" stroke-width="1"><title>${key === "lock" ? (r.locked ? "Zamčeno – AI box nezmění (L)" : "Odemčeno – AI box smí upravit (L)") : "Orientace textu: " + (r.orientation === "stacked" ? "písmena pod sebou" : "otočit o " + r.orientation + "° po směru hodin, aby se četl (R)")}</title></rect>${icon}`;
+            out += `<rect x="${q.x - 1}" y="${q.y - 1}" width="${q.s + 2}" height="${q.s + 2}" rx="4" fill="rgba(255,255,255,.92)" stroke="hsl(${hue},62%,34%)" stroke-width="1"><title>${key === "lock" ? (r.locked ? "Zamčeno – AI oblast nezmění (L)" : "Odemčeno – AI oblast smí upravit (L)") : "Orientace textu: " + (r.orientation === "stacked" ? "písmena pod sebou" : "otočit o " + r.orientation + "° po směru hodin, aby se četl (R)")}</title></rect>${icon}`;
           }
         }
         if (om) {
@@ -781,7 +897,7 @@
       }
       g.svg.innerHTML = out;
     }
-    function renderAll() { info.forEach((_, i) => renderPage(i)); }
+    function renderAll() { mounted.forEach(renderPage); }
 
     function updateHead(i) {
       const g = info[i], ps = S[i], edited = isEdited(i), unlocked = unlockedOf(ps).length, bad = problems(i).length;
@@ -791,6 +907,7 @@
       warn.hidden = !bad; warn.textContent = `⚠ ${count(bad, PROBLEMS)}`;
       unl.hidden = !unlocked; unl.textContent = `odemčeno ${unlocked}`;
       note.hidden = !ps.note.trim();
+      g.el.querySelector(".unsaved").hidden = !failures.has(i);
       g.el.querySelector(".reset").hidden = !edited || readOnly;
     }
     // What the server says about the page below it: the note it was sent with, a round that could not redo the
@@ -804,39 +921,38 @@
       info[i].el.querySelector(".le-extra").innerHTML = parts.join("");
     }
     function updateTop() {
+      showFailure();
       const pages = srv.pages.length, edited = srv.pages.filter((_, i) => isEdited(i)).length;
       const bad = allProblems().length, unl = S.reduce((n, p) => n + unlockedOf(p).length, 0);
       $(".le-summary").innerHTML = `<span><b>${pages}</b> ${plural(pages, "strana", "strany", "stran")}</span><span>· upraveno <b>${edited}</b></span><span>· odemčeno <b>${unl}</b></span>` +
         (srv.round > 1 ? `<span>· kolo <b>${srv.round}</b></span>` : "") +
         (bad ? `<button type="button" class="le-next" title="Přeskočit na další problém (N)">⚠ ${count(bad, PROBLEMS)} <kbd>N</kbd></button>` : `<span>· bez problémů</span>`);
       const nb = $(".le-next");
-      if (nb) nb.onclick = () => gotoProblem(1);
-      const has = S.some(p => unlockedOf(p).length || p.note.trim());
-      button("process").disabled = !has || readOnly;
-      button("process").title = readOnly ? "Probíhá zpracování." : has ? "Co by se poslalo AI" : "Nic není odemčeno a žádná strana nemá poznámku.";
+      if (nb) nb.onclick = () => { if (clean) toggleClean(); gotoProblem(1); };
       const approve = button("approve"), approved = srv.state === "approved";
       approve.classList.toggle("done", approved);
-      approve.textContent = approved ? "✓ Schváleno" : "Schválit";
-      approve.disabled = readOnly || approved;
-      button("order").disabled = readOnly;
+      approve.textContent = approved ? "✓ Schváleno" : `Schválit ${count(pages, ["stranu", "strany", "stran"])} a pokračovat`;
+      button("order").disabled = readOnly || clean;
       updateAreaButtons();
       const status = $(".le-status");
       status.hidden = !(readOnly || approved);
       status.className = "le-status" + (readOnly ? " running" : "");
       status.textContent = readOnly ? "Probíhá zpracování (kolo rozvržení nebo další kroky). Rozvržení je teď jen ke čtení."
         : approved ? "Rozvržení je schváleno. Úprava zruší schválení a výsledky dalších kroků." : "";
-      if (panel === "process") fillProcess();
+      if (panel === "process" && button("process").disabled) closePanels();
     }
 
     function buildPages() {
+      mounted.clear();
       pagesEl.innerHTML = "";
       info = srv.pages.map((p, i) => {
         const el = document.createElement("section");
         el.className = "le-pg";
         el.innerHTML = `<div class="le-pg-head"><b>Strana ${p.index + 1}</b><span class="pill status"></span><span class="pill warn" hidden></span><span class="pill unl" hidden></span><span class="pill notepill" hidden>✎ poznámka</span>${p.round > 1 ? `<span class="pill">kolo ${p.round}</span>` : ""}<span class="sp"></span>
+          <span class="pill warn unsaved" hidden>Neuloženo</span>
           <button type="button" class="le-page-area" aria-haspopup="dialog" aria-label="Oblasti na straně ${p.index + 1}">Oblasti</button>
           <button type="button" class="reset" hidden title="Vrátit návrh AI pro tuto stranu">↺ návrh AI</button></div>
-          <div class="le-canvas" data-i="${i}"><img src="${esc(apiUrl(`/projects/${project.id}/pages/${p.index}/image?prepared=true`))}" alt="Strana ${p.index + 1}" draggable="false" loading="lazy" decoding="async"><svg xmlns="${NS}"></svg></div>
+          <div class="le-canvas" data-i="${i}"></div>
           <textarea class="le-note" aria-label="Poznámka ke straně ${p.index + 1} pro AI" rows="1" placeholder="Poznámka ke straně pro AI…" spellcheck="false"></textarea>
           <div class="le-extra"></div>`;
         pagesEl.appendChild(el);
@@ -852,7 +968,7 @@
         });
         note.addEventListener("focus", grow);
         note.addEventListener("blur", () => { if (noteDirty.has(i)) persist(i); });
-        setTimeout(grow, 0);
+        note.classList.toggle("filled", !!note.value.trim());
         el.querySelector(".reset").addEventListener("click", () => {
           if (!confirm(`Vrátit rozvržení strany ${p.index + 1} na návrh AI? Tato úprava půjde vrátit klávesou Ctrl+Z.`)) return;
           // The proposal as an edit (undoable): every region locked again, the note stays.
@@ -861,7 +977,7 @@
           renderAll();
         });
         const canvas = el.querySelector(".le-canvas");
-        return {el, canvas, svg: canvas.querySelector("svg"), img: canvas.querySelector("img"), W: 0, H: 0};
+        return {el, canvas, note, grow, svg: null, W: 0, H: 0};
       });
       info.forEach((_, i) => { updateHead(i); renderNotices(i); });
       updateTop();
@@ -873,7 +989,6 @@
       if (orderMode) { orderMode = null; button("order").classList.remove("on"); $(".le-orderbar").hidden = true; }
       srv = data;
       S = srv.pages.map(p => fromServer(p.parts, p.note || ""));
-      saved = srv.pages.map(p => p.parts);
       proposalSig = srv.pages.map(p => signature(fromServer(p.proposal, "", true)));
       sel = null; hover = null; flash = null; ptr = null; undoStack = []; redoStack = []; problemCursor = null;
       approvalAccepted = false;
@@ -882,7 +997,7 @@
       const views = srv.pages.map((p, i) => ({
         canvas: info[i].canvas, raster: {width: p.raster_width, height: p.raster_height},
       }));
-      viewport = window.ocrmaker.pageViewport(scroller, project, views, layoutSizes, {margin: 48});
+      viewport = window.ocrmaker.pageViewport(scroller, project, views, layoutSizes, {margin: 48, change: showPages});
     }
 
     // ---------------------------------------------------------------- hit testing (page pixel coordinates)
@@ -892,7 +1007,7 @@
       const boxes = v.regions.map(r => ({r, x0: r.box[0] * sx, y0: r.box[1] * sy, x1: r.box[2] * sx, y1: r.box[3] * sy}));
       if (!bodyOnly) {
         for (const b of [...boxes].reverse()) {
-          const t = tools(b.r, b.r.id === selId, g);
+          const t = g.tools.get(b.r.id);
           if (!t) continue;
           if (within(t.lock, px, py)) return {type: "lock", id: b.r.id};
           if (within(t.orient, px, py)) return {type: "orient", id: b.r.id};
@@ -933,14 +1048,14 @@
       if (ptr || !e.isPrimary || e.button > 1) return;
       if (document.activeElement && document.activeElement !== document.body && !e.target.closest("textarea")) document.activeElement.blur();
       const canvas = e.target.closest(".le-canvas");
-      if (e.button === 1 || space || (readOnly && canvas)) {
+      if (e.button === 1 || space || ((readOnly || clean) && canvas)) {
         ptr = {type: "pan", pointer: e.pointerId, x: e.clientX, y: e.clientY, left: scroller.scrollLeft, top: scroller.scrollTop};
         scroller.setPointerCapture(e.pointerId);
         scroller.style.cursor = "grabbing";
         e.preventDefault();
         return;
       }
-      if (!canvas || readOnly) return;
+      if (!canvas || readOnly || !mounted.has(+canvas.dataset.i)) return;
       const i = +canvas.dataset.i, {px, py, gx, gy} = local(e, i);
       if (orderMode) { orderClick(i, e, px, py); e.preventDefault(); return; }
       const h = hitTest(i, px, py), ps = S[i];
@@ -990,7 +1105,7 @@
       const canvas = e.target.closest?.(".le-canvas");
       let cursor = space ? "grab" : "";
       let nextHover = null;
-      if (canvas && !space && !readOnly) {
+      if (canvas && !space && !readOnly && !clean && mounted.has(+canvas.dataset.i)) {
         const i = +canvas.dataset.i, {px, py} = local(e, i), h = orderMode ? hitTest(i, px, py, true) : hitTest(i, px, py);
         cursor = orderMode ? (h ? "pointer" : "default") : cursorFor(h);
         if (h && h.id != null && !orderMode) nextHover = {page: i, id: h.id};
@@ -1057,7 +1172,13 @@
     }
 
     // ---------------------------------------------------------------- panels and the round
-    function closePanels() { panel = null; $(".le-process").hidden = true; $(".le-help").hidden = true; }
+    function closePanels() {
+      if (!panel) return;
+      const opener = button(panel);
+      $(`.le-${panel}`).hidden = true;
+      panel = null;
+      (opener.disabled ? scroller : opener).focus({preventScroll: true});
+    }
     function fillProcess() {
       const el = $(".le-process");
       const rows = [];
@@ -1068,37 +1189,41 @@
         pages++; boxes += unl.length;
         const locked = ps.regions.length - unl.length;
         const names = unl.map(r => lab[r.id].label).join(", ");
-        rows.push(`<div class="row" data-page="${i}"><b>Strana ${pageNo(i) + 1}</b> — ${count(locked, ["zamčený box zůstane", "zamčené boxy zůstanou", "zamčených boxů zůstane"])}` +
+        rows.push(`<button type="button" class="row" data-page="${i}"><b>Strana ${pageNo(i) + 1}</b> — ${count(locked, ["zamčená oblast", "zamčené oblasti", "zamčených oblastí"])}` +
           (unl.length ? `, k přepracování ${count(unl.length, UNLOCKED)} (${esc(names)})` : "") +
-          (!unl.length ? `<div class="hint">nic není odemčeno, AI může jen přidat</div>` : "") +
-          (note ? `<q>${esc(note.length > 160 ? note.slice(0, 160) + "…" : note)}</q>` : "") + `</div>`);
+          (!unl.length ? `<span class="hint"> · AI může jen přidávat oblasti</span>` : "") +
+          (note ? `<q>${esc(note.length > 160 ? note.slice(0, 160) + "…" : note)}</q>` : "") + `</button>`);
       });
-      el.innerHTML = `<h3>Zpracovat — co se pošle AI</h3>` +
-        (rows.length ? `<div class="muted">${count(pages, ["strana", "strany", "stran"])}, ${count(boxes, UNLOCKED)}. Zamčené boxy AI nezmění, odemčené smí přepracovat. Ostatní strany se znovu neposílají.</div>${rows.join("")}
-            <div class="le-panel-actions"><button type="button" class="primary" data-act="send">Zpracovat</button><button type="button" data-act="cancel">Zavřít</button></div>`
-          : `<p class="muted">Nic není odemčeno a žádná strana nemá poznámku.</p>`);
+      el.innerHTML = `<h3>Výběr pro AI</h3>` +
+        (rows.length ? `<div class="muted">${count(pages, ["strana", "strany", "stran"])}, ${count(boxes, UNLOCKED)}. Zamčené oblasti AI nezmění, odemčené smí přepracovat. Ostatní strany se znovu neposílají.</div>${rows.join("")}`
+          : `<p class="muted">Odemkněte oblast nebo přidejte poznámku ke straně, kterou má AI znovu zpracovat.</p>`) +
+        `<div class="le-panel-actions">${rows.length ? '<button type="button" class="primary" data-act="send">Odeslat vybrané strany</button>' : ""}
+          <button type="button" data-act="cancel">Zavřít</button></div>`;
       el.querySelectorAll(".row").forEach(row => row.addEventListener("click", () => {
         const i = +row.dataset.page;
+        closePanels();
         scroller.scrollTop += info[i].el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
       }));
       const send = el.querySelector('[data-act="send"]');
       if (send) send.onclick = () => runRound();
-      const cancel = el.querySelector('[data-act="cancel"]');
-      if (cancel) cancel.onclick = closePanels;
+      el.querySelector('[data-act="cancel"]').onclick = closePanels;
     }
     function togglePanel(name) {
       if (panel === name) { closePanels(); return; }
       closePanels();
       panel = name;
-      $(name === "process" ? ".le-process" : ".le-help").hidden = false;
+      const el = $(`.le-${name}`);
       if (name === "process") fillProcess();
+      el.hidden = false;
+      el.scrollTop = 0;
+      (name === "process" ? el.querySelector("button") : el).focus({preventScroll: true});
     }
     async function runRound() {
       try {
-        await flush();
+        if (!await beforeLeave()) return;
         await api(`${base}/process`, "POST");
         closePanels();
-        toast("Kolo rozvržení se spouští: AI přepracuje odeslané strany.");
+        toast("AI začíná zpracovávat vybrané strany.");
         await window.ocrmaker.refresh();
       } catch (e) { toast(e.message); }
     }
@@ -1106,9 +1231,9 @@
       if (readOnly || srv.state === "approved") return;
       const bad = allProblems().length, unl = S.reduce((n, p) => n + unlockedOf(p).length, 0);
       const warnings = [bad && `zůstává ${count(bad, PROBLEMS)}`, unl && `${count(unl, UNLOCKED)} se nepřepracuje`].filter(Boolean);
-      if (warnings.length && !confirm(`Schválit rozvržení celého dokumentu? Pozor: ${warnings.join(", ")}.\n\nSchválením zpracování pokračuje dalšími kroky.`)) return;
+      if (warnings.length && !confirm(`Schválit rozvržení celého dokumentu?\n${warnings.join(", ")}.\n\nSchválením zpracování pokračuje dalšími kroky.`)) return;
       try {
-        await flush();
+        if (!await beforeLeave()) return;
         await api(`${base}/approve`, "POST");
         toast("Rozvržení je schváleno, zpracování pokračuje.");
         await window.ocrmaker.refresh();
@@ -1120,18 +1245,34 @@
     function onKeydown(e) {
       if (!isActive() || document.querySelector("dialog[open]")) return;
       const t = e.target;
+      if (panel) {
+        if (e.key === "Escape" || e.key === "?") { e.preventDefault(); closePanels(); }
+        else if (e.key === "Tab") {
+          const controls = $(`.le-${panel}`).querySelectorAll("button");
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.shiftKey && (t === first || t === $(".le-help"))) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && t === last) { e.preventDefault(); first.focus(); }
+        }
+        return;
+      }
       if (editing(t)) { if (e.key === "Escape") t.blur(); return; }
       if (t.closest && t.closest("button") && (e.code === "Space" || e.key === "Enter")) return;   // the button's own key
       if (e.code === "Space") { e.preventDefault(); if (!space) { space = true; if (!ptr) scroller.style.cursor = "grab"; } return; }
       if (ptr) return; // Do not commit the preview of an unfinished drag via another shortcut.
       const key = e.key.toLowerCase();
+      if (key === "s" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) { toggleClean(); return; }
+      if (clean) {
+        if (e.key === "Escape") toggleClean();
+        else viewport.zoomKey(e);
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         if (key === "z") { e.preventDefault(); undoRedo(e.shiftKey); }
         else if (key === "y") { e.preventDefault(); undoRedo(true); }
         return;
       }
       if (orderMode) {
-        if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); endOrder(true); }
+        if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); endOrder(e.key === "Enter"); }
         else if (e.key === "Backspace") { e.preventDefault(); const c = orderMode.clicks.pop(); if (c) orderMode.redo.push(c); updateOrderBar(); renderPage(orderMode.page); }
         else if (key === "o") endOrder(true);
         return;
@@ -1141,7 +1282,7 @@
       // Czech Digit1 produces + without Shift. Use the typed digit and keep the old ě, š, č shortcuts.
       const digit = /^[1-4]$/.test(key) ? Number(key) : ({"ě": 2, "š": 3, "č": 4})[key];
       if (digit) { setKind(KIND_KEYS[digit - 1]); return; }
-      if (e.key === "Escape") { if (panel) closePanels(); else if (sel) { sel = null; renderAll(); } return; }
+      if (e.key === "Escape") { if (sel) { sel = null; renderAll(); } return; }
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); return; }
       if (e.key === "?") { togglePanel("help"); return; }
       viewport.zoomKey(e);
@@ -1160,13 +1301,18 @@
     const onBlur = () => { space = false; };
     const onDocPointer = e => { if (panel && !e.target.closest(".le-panel, [data-act=process], [data-act=help]")) closePanels(); };
     const onPageHide = () => { flush(); };
+    const onBeforeUnload = e => {
+      if (busy() || orderMode?.clicks.length) { e.preventDefault(); e.returnValue = true; }
+    };
     window.addEventListener("keydown", onKeydown);
     window.addEventListener("keyup", onKeyup);
     window.addEventListener("blur", onBlur);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("pointerdown", onDocPointer, true);
 
     button("order").onclick = startOrder;
+    button("clean").onclick = toggleClean;
     button("area").onclick = () => editRegion();
     button("process").onclick = () => togglePanel("process");
     button("help").onclick = () => togglePanel("help");
@@ -1184,7 +1330,7 @@
       reloading = true;
       try {
         const data = await api(base);
-        if (disposed) return;
+        if (disposed || busy()) return;
         const same = data.pages.length === srv.pages.length && data.round === srv.round
           && data.pages.every((p, i) => p.round === srv.pages[i].round);
         if (full || !same) load(data);
@@ -1221,12 +1367,13 @@
       window.removeEventListener("blur", onBlur);
       viewport.dispose();
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("pointerdown", onDocPointer, true);
     }
 
     load(srv);
     root.scrollIntoView({block: "nearest"});   // the editor is tall: bring it into view
-    window.ocrmaker.livePreview({update, dispose});
+    window.ocrmaker.livePreview({update, dispose, beforeLeave});
     return true;
   }
 

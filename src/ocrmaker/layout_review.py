@@ -23,6 +23,8 @@ None without layout regions), kept by the Workflow; the Layout regions step read
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 
 from .regions import KINDS, ORIENTATIONS, SCALE, grid_box, layout_parts
@@ -97,6 +99,19 @@ def changed(entry: dict, edit: dict | None, page: dict) -> bool:
     """Whether the person changed the page's layout from the AI's of its round (locks included) or wrote a note."""
     return bool(edit) and (bool(edit["note"].strip())
                            or shape(effective(entry, edit, page)) != shape(proposal(entry, page)))
+
+
+def discard_impact(edits: dict, entries: list[dict], pages: list[dict]) -> dict | None:
+    """Current layout edits a rerun would discard. A second tab can edit a note without changing the counts."""
+    affected = {}
+    for entry, page in zip(entries, pages):
+        edit = current(edits, entry)
+        if edit and changed(entry, edit, page):
+            affected[entry["index"]] = edit
+    if not affected:
+        return None
+    return {"pages": len(affected), "notes": sum(bool(edit["note"].strip()) for edit in affected.values()),
+            "revision": hashlib.sha256(json.dumps(affected, sort_keys=True).encode()).hexdigest()}
 
 
 def _page_edit(edits: dict, entry: dict) -> dict:

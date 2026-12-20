@@ -1,0 +1,124 @@
+"""Keyboard and draft retention in manual review on generated scans."""
+from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
+
+
+def test_word_draft_survives_other_words_and_save_failure(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    editor = page.locator(".word-input")
+    words.first.press("Enter")
+    editor.fill("Oprava")
+    words.nth(1).click()
+    words.first.click()
+    playwright.expect(editor).to_have_value("Oprava")
+    page.locator(".review-word").nth(2).click()
+    words.first.click()
+    playwright.expect(editor).to_have_value("Oprava")
+    page.route("**/corrections", lambda route: route.fulfill(status=503, json={"detail": "Chyba zápisu"}), times=1)
+    editor.press("Control+Enter")
+    playwright.expect(page.locator("#toast")).to_have_text("Chyba zápisu")
+    playwright.expect(editor).to_have_value("Oprava")
+    editor.press("Control+Enter")
+    playwright.expect(words.first).to_have_text("Oprava")
+    playwright.expect(words.first).to_be_focused()
+    words.first.press("Enter")
+    editor.fill("Jiná oprava")
+    editor.press("Escape")
+    words.first.press("Enter")
+    playwright.expect(editor).to_have_value("Oprava")
+
+
+def test_review_tabs_have_one_tab_stop_and_arrow_navigation(page):
+    open_review(page)
+    text = page.get_by_role("tab", name="Text stránky")
+    text.press("ArrowRight")
+    notes = page.get_by_role("tab", name="Poznámky")
+    playwright.expect(notes).to_be_focused()
+    playwright.expect(page.get_by_role("tabpanel", name="Poznámky")).to_be_visible()
+    notes.press("Home")
+    queue = page.get_by_role("tab", name="Fronta")
+    playwright.expect(queue).to_be_focused()
+    queue.press("End")
+    playwright.expect(notes).to_be_focused()
+    notes.press("ArrowLeft")
+    playwright.expect(text).to_be_focused()
+    text.press("Tab")
+    playwright.expect(page.locator(".review-table [data-target]").first).to_be_focused()
+
+
+def test_leaving_review_requires_discarding_word_drafts(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    words.first.click()
+    editor = page.locator(".word-input")
+    editor.fill("Neztratit")
+    words.nth(1).click()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.locator('[data-step="import"]').click()
+    page.get_by_role("button", name="Neuloženo: 1").click()
+    playwright.expect(editor).to_have_value("Neztratit")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator(".project-card").filter(has_text="Archiv").click()
+    playwright.expect(page.locator("#projectName")).to_have_text("Archiv")
+    open_review(page)
+    words.first.click()
+    playwright.expect(editor).not_to_have_value("Neztratit")
+
+
+def test_review_legend_restarts_after_overlay_change(page):
+    open_review(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    advance = page.get_by_role("button", name="Další položky legendy")
+    back = page.get_by_role("button", name="Předchozí položky legendy")
+    playwright.expect(advance).to_be_visible()
+    advance.tap()
+    playwright.expect(back).to_be_visible()
+    page.get_by_role("button", name="Důvěra", exact=True).tap()
+    playwright.expect(back).to_be_hidden()
+    playwright.expect(advance).to_be_visible()
+    page.set_viewport_size({"width": 1440, "height": 920})
+    playwright.expect(advance).to_be_hidden()
+
+
+def test_order_numbers_match_the_transcript(page):
+    open_review(page)
+    page.get_by_role("button", name="Pořadí čtení", exact=True).click()
+    playwright.expect(page.locator(".order-badge text").first).to_have_text("1")
+    playwright.expect(page.locator(".review-article").first).to_contain_text("Článek 1")
+    page.get_by_role("button", name="Rozvržení", exact=True).click()
+    playwright.expect(page.locator(".order-badge")).to_have_count(0)
+    playwright.expect(page.locator(".review-article").first).not_to_contain_text("Článek 1")
+
+
+def test_small_window_keeps_original_print_next_to_word_editor(page):
+    open_review(page)
+    page.set_viewport_size({"width": 720, "height": 460})
+    page.locator(".review-table [data-target]").first.press("Enter")
+    crop = page.get_by_alt_text("Výřez skenu s opravovaným slovem")
+    playwright.expect(crop).to_be_in_viewport(ratio=0.99)
+    crop.evaluate("image => image.decode()")
+    playwright.expect(page.locator(".word-input")).to_be_in_viewport(ratio=0.99)
+    page.set_viewport_size({"width": 1440, "height": 920})
+    playwright.expect(crop).to_be_hidden()
+
+
+def test_slow_save_does_not_close_a_newer_draft_of_the_same_word(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    editor = page.locator(".word-input")
+    words.first.click()
+    editor.fill("První")
+    pending = []
+    page.route("**/corrections", lambda route: pending.append(route), times=1)
+    with page.expect_request("**/corrections"):
+        editor.press("Control+Enter")
+    words.nth(1).click()
+    words.first.click()
+    editor.fill("Druhá")
+    pending[0].continue_()
+    playwright.expect(words.first).to_have_text("První")
+    words.nth(1).click()
+    words.first.click()
+    playwright.expect(editor).to_have_value("Druhá")
+    editor.press("Escape")
+    playwright.expect(words.first).to_be_focused()

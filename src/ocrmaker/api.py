@@ -49,7 +49,10 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
 
     @app.exception_handler(ConfirmationRequired)
     async def confirmation(request, exc: ConfirmationRequired):
-        return JSONResponse({"detail": str(exc), "corrections": exc.corrections}, status_code=409)
+        impact = {"detail": str(exc), "corrections": exc.corrections}
+        if exc.layout:
+            impact["layout"] = exc.layout
+        return JSONResponse(impact, status_code=409)
 
     @app.exception_handler(Conflict)
     async def conflict(request, exc):
@@ -132,9 +135,9 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
 
     @app.post("/api/projects/{project_id}/steps/{step_id}/rerun", status_code=202)
     def rerun(project_id: str, step_id: str, body: dict | None = None):
-        confirmed = (body or {}).get("discard_corrections")
-        return workflow.start(project_id, "rerun", step_id=step_id, discard_corrections=confirmed,
-                              fresh=(body or {}).get("fresh") is True)
+        body = body or {}
+        return workflow.start(project_id, "rerun", step_id=step_id, discard_corrections=body.get("discard_corrections"),
+                              discard_layout=body.get("discard_layout"), fresh=body.get("fresh") is True)
 
     @app.get("/api/projects/{project_id}/steps/{step_id}/overlay/{page}")
     def overlay(project_id: str, step_id: str, page: int):

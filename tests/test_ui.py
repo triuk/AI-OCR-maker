@@ -1,60 +1,5 @@
-"""Optional Chromium regressions on generated scans. See docs/agents/ui-check.md."""
-from threading import Thread
-
-import pytest
-import uvicorn
-
-from layout_pdfs import CROSSING, printed_pdf
-from ocrmaker.api import create_api
-from ocrmaker.app import listen_socket
-from pdfs import scan_pdf
-from test_layout_review import started
-from test_reading_order import PROGRAMME
-from test_tables import export_programme
-
-playwright = pytest.importorskip("playwright.sync_api")
-
-
-@pytest.fixture(scope="module")
-def application(tmp_path_factory):
-    data = tmp_path_factory.mktemp("ui")
-    long_pdf = scan_pdf(data / "Archiv.pdf", pages=240, size=(240, 340), dpi=72)
-    archive, _, _ = started(data, long_pdf, steps=("import",))
-    archive.close()
-    layout, _, _ = started(data, printed_pdf(data / "Rozvrzeni.pdf", [CROSSING, CROSSING]))
-    layout.close()
-    workflow, _ = export_programme(data, PROGRAMME[:6])
-    with listen_socket(0, fallback=False) as listener, playwright.sync_playwright() as pw:
-        server = uvicorn.Server(uvicorn.Config(create_api(workflow), log_level="warning"))
-        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
-        thread.start()
-        try:
-            browser = pw.chromium.launch(executable_path="/usr/bin/chromium")
-            yield browser, f"http://127.0.0.1:{listener.getsockname()[1]}/"
-            browser.close()
-        finally:
-            server.should_exit = True
-            thread.join(timeout=10)
-            workflow.close()
-
-
-@pytest.fixture
-def page(application):
-    browser, url = application
-    page = browser.new_page(viewport={"width": 1440, "height": 920}, has_touch=True)
-    errors = []
-    page.on("pageerror", lambda error: errors.append(error))
-    page.set_default_timeout(6000)
-    page.goto(url)
-    yield page
-    page.close()
-    assert not errors
-
-
-def open_review(page):
-    page.locator(".project-card").filter(has_text="zpravodaj").click()
-    page.locator('[data-step="review"]').click()
-    page.locator(".review-table").wait_for()
+"""Browser regression checks on generated documents."""
+from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
 
 
 def test_narrow_review_leaves_room_for_the_scan_and_project_switching(page):
@@ -149,6 +94,7 @@ def test_layout_shares_zoom_and_page_and_accepts_keyboard_bounds(page):
     x.fill("98")
     x.press("Enter")
     playwright.expect(dialog.get_by_role("alert")).to_contain_text("přesahuje")
+    playwright.expect(dialog.get_by_role("alert")).to_contain_text("nejvýše 2 %")
     x.fill("12")
     x.press("Enter")
     playwright.expect(scroller).to_be_focused()
@@ -197,3 +143,65 @@ def test_keyboard_can_add_a_column_to_a_specific_visible_page(page):
     first.press("Enter")
     playwright.expect(chooser.locator("option:checked")).to_contain_text("1b")
     playwright.expect(chooser).to_contain_text("1c")
+
+
+def test_rerun_checks_pending_layout_notes_even_without_text_corrections(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    page.locator('[data-step="regions"]').click()
+    note = page.locator(".le-note").first
+    note.fill("Ověřit také popisky.")
+    # Simulate another tab changing the note between the warning and confirmation.
+    attempts = []
+
+    def impact(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"corrections": 0, "layout": {"pages": 1, "notes": 1, "revision": "a"}})
+        else:
+            attempts.append(route.request.post_data_json)
+            route.fulfill(status=409, json={"corrections": 0, "layout": {"pages": 2, "notes": 2, "revision": "b"}})
+
+    page.route("**/steps/regions/rerun", impact)
+    page.locator("#rerunStep").click()
+    confirm = page.locator("#rerunConfirm")
+    playwright.expect(confirm).to_contain_text("1 poznámku")
+    playwright.expect(confirm.locator("[data-rerun-cancel]")).to_be_focused()
+    assert not attempts
+    confirm.locator("[data-rerun-confirm]").click()
+    playwright.expect(confirm).to_contain_text("2 poznámky")
+    assert attempts[0]["discard_layout"]["revision"] == "a"
+    confirm.locator("[data-rerun-cancel]").click()
+    playwright.expect(confirm).to_be_hidden()
+    playwright.expect(note).to_have_value("Ověřit také popisky.")
+
+
+def test_layout_detail_agrees_with_waiting_tile(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    tile = page.locator('[data-step="regions"]')
+    tile.click()
+    playwright.expect(tile).to_contain_text("Čeká na schválení")
+    playwright.expect(page.locator(".step-preview .facts")).to_contain_text("Čeká na schválení")
+
+
+def test_import_legend_exposes_only_available_directions(page):
+    page.locator(".project-card").filter(has_text="Archiv").click()
+    page.locator('[data-step="import"]').click()
+    legend = page.locator(".viewer-legend")
+    page.set_viewport_size({"width": 320, "height": 844})
+    forward = legend.get_by_role("button", name="Další položky legendy")
+    back = legend.get_by_role("button", name="Předchozí položky legendy")
+    playwright.expect(back).to_be_hidden()
+    forward.press("Enter")
+    playwright.expect(legend.get_by_text("umístění skenu")).to_be_in_viewport(ratio=0.99)
+    playwright.expect(forward).to_be_hidden()
+    back.tap()
+    playwright.expect(legend.get_by_text("hranice stránky")).to_be_in_viewport(ratio=0.99)
+    page.set_viewport_size({"width": 760, "height": 844})
+    playwright.expect(legend.get_by_role("button")).to_have_count(0)
+
+
+def test_short_screen_opens_review_with_scan_in_view(page):
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    page.set_viewport_size({"width": 720, "height": 460})
+    page.locator('[data-step="review"]').click()
+    page.locator(".review-table").wait_for()
+    playwright.expect(page.locator(".viewer-stage")).to_be_in_viewport(ratio=0.7)

@@ -132,6 +132,48 @@
             dispose() { resize.disconnect(); controller.abort(); stage.onscroll = null; }};
   }
 
+  // Both the preview and manual review can have a single-line legend on small displays.
+  function setLegend(root, items) {
+    const {esc} = window.ocrmaker;
+    let strip = root.querySelector(".legend-strip");
+    if (!strip) {
+      const arrow = (label, points) => `<button hidden type="button" aria-label="${label}">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="${points}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg></button>`;
+      root.innerHTML = arrow("Předchozí položky legendy", "M10 3L5 8L10 13") +
+        '<span class="legend-strip" role="group" aria-label="Legenda"></span>' +
+        arrow("Další položky legendy", "M6 3L11 8L6 13");
+      strip = root.querySelector(".legend-strip");
+      const [back, next] = root.querySelectorAll("button");
+      const update = () => {
+        const overflow = strip.scrollWidth > root.clientWidth + 1;
+        root.classList.toggle("scrollable", overflow);
+        const start = strip.scrollLeft <= 1;
+        const end = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+        if (overflow && ((start && back.matches(":focus")) || (end && next.matches(":focus")))) {
+          strip.focus({preventScroll: true});
+        }
+        back.hidden = !overflow || start;
+        next.hidden = !overflow || end;
+        strip.tabIndex = overflow ? 0 : -1;
+      };
+      const resize = new ResizeObserver(() => {
+        if (!root.isConnected) resize.disconnect();
+        else update();
+      });
+      resize.observe(root);
+      strip.onscroll = update;
+      for (const button of [back, next]) {
+        button.onclick = () => strip.scrollBy((button === back ? -1 : 1) * strip.clientWidth * .85, 0);
+      }
+    }
+    strip.innerHTML = items.map(item =>
+      `<span class="legend-item"><i class="${esc(item.cls)}"></i>${esc(item.label)}</span>`).join("");
+    strip.scrollLeft = 0;
+    strip.onscroll();
+  }
+
   async function pageViewer(container, project, step, options = {}) {
     const {api, apiUrl, esc} = window.ocrmaker;
     const pages = (await api(`/projects/${project.id}/pages`)).pages;
@@ -140,7 +182,6 @@
       container.innerHTML = `<p class="placeholder">Stránky zatím nejsou načtené. Nejprve dokončete Import.</p>`;
       return;
     }
-    const legend = (options.legend || []).map(item => `<span class="legend-item"><i class="${esc(item.cls)}"></i>${esc(item.label)}</span>`).join("");
     container.innerHTML = `<div class="viewer">
       <div class="viewer-toolbar">
         <span class="viewer-page"></span>
@@ -153,7 +194,7 @@
         <button data-act="actual" title="Pixel obrazu na pixel obrazovky">1 : 1</button>
         <span class="viewer-help">Ctrl + kolečko přiblíží ke kurzoru</span>
       </div>
-      ${legend ? `<div class="viewer-legend">${legend}</div>` : ""}
+      ${options.legend?.length ? '<div class="viewer-legend"></div>' : ""}
       <div class="viewer-info"></div>
       <div class="viewer-window">
         <div class="viewer-stage" tabindex="0" role="region" aria-label="Náhled dokumentu. Kolečkem posunete stránky, Ctrl a kolečkem změníte měřítko.">
@@ -163,6 +204,7 @@
       </div>
     </div>`;
     const $ = selector => container.querySelector(selector);
+    if (options.legend?.length) setLegend($(".viewer-legend"), options.legend);
     const stage = $(".viewer-stage"), stack = $(".viewer-pages"), tip = $(".viewer-tip");
     const slots = pages.map(page => {
       const canvas = document.createElement("div");
@@ -388,8 +430,12 @@
       let invalid = inputs.find(el => !el.validity.valid);
       let message = `Zadejte procenta od 0 do 100 s nejvýše jedním desetinným místem. Nejmenší rozměr je ${(min / 10).toLocaleString("cs-CZ")} %.`;
       if (!invalid && (x + w > 1000 || y + h > 1000)) {
-        invalid = inputs[x + w > 1000 ? 2 : 3];
-        message = "Oblast přesahuje stránku. Zmenšete rozměr nebo posuňte začátek.";
+        const horizontal = x + w > 1000, remaining = 1000 - (horizontal ? x : y);
+        const percent = n => (n / 10).toLocaleString("cs-CZ");
+        invalid = inputs[(horizontal ? 0 : 1) + (remaining < min ? 0 : 2)];
+        message = "Oblast přesahuje stránku. " + (remaining < min
+          ? `Posuňte začátek ${horizontal ? "zleva" : "shora"} na nejvýše ${percent(1000 - min)} %.`
+          : `${horizontal ? "Šířka" : "Výška"} může být nejvýše ${percent(remaining)} %.`);
       }
       inputs.forEach(input => input.setAttribute("aria-invalid", String(input === invalid)));
       error.textContent = invalid ? message : "";
@@ -431,5 +477,5 @@
     dialog.showModal();
   }
 
-  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, pageViewport, wheelZoom, svg, box, editArea});
+  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend});
 })();
