@@ -151,6 +151,46 @@ def reading_key(crop: Crop, requests: dict | None = None) -> str:
     return digest.hexdigest()
 
 
+# How a layout region came out of this run. An empty crop lies off the raster.
+READ, REUSED, FAILED, EMPTY = "read", "reused", "failed", "empty"
+
+
+class ReadingPlan:
+    """Keep layout order while sharing one reading per distinct crop, even if the reading fails.
+
+    Only the first region of a key carries its attempts, including those of a stored reading. Later regions
+    point to that region and use the same lines for ink placement. A failed reading fails all its regions.
+    """
+
+    def __init__(self):
+        self._regions: dict[str, tuple[str | None, int]] = {}
+        self._first: dict[str, str] = {}
+
+    def add(self, region_id: str, key: str | None, local_words: int) -> bool:
+        """Record a region and tell the reader whether to look up or request its reading."""
+        self._regions[region_id] = (key, local_words)
+        if key is None or key in self._first:
+            return False
+        self._first[key] = region_id
+        return True
+
+    def outcomes(self, readings: dict[str, dict]) -> dict[str, dict]:
+        """Expand the completed readings by key into one outcome per layout region."""
+        regions = {}
+        for region_id, (key, local_words) in self._regions.items():
+            if key is None:
+                reading = {"outcome": EMPTY, "attempts": 0, "seconds": 0.0, "usage": None, "rejected": []}
+            else:
+                reading = readings[key]
+                first = self._first[key]
+                if first != region_id:
+                    outcome = FAILED if reading["outcome"] == FAILED else REUSED
+                    reading = {**reading, "shared_with": first, "outcome": outcome,
+                               "attempts": 0, "seconds": 0.0, "usage": summed_usage([]), "rejected": []}
+            regions[region_id] = {**reading, "local_words": local_words}
+        return regions
+
+
 def parse_reading(data) -> list[list[dict]]:
     """An answer (parsed JSON) as lines of words {"text", "inferred", "crop_box" (crop pixels, as answered)}."""
     try:

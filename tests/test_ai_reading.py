@@ -626,6 +626,40 @@ def test_five_incomplete_answers_pause_the_step_naming_the_region_and_a_rerun_re
     assert sorted(text for text, *_ in read_words(workflow, project_id)) == sorted(printed)
 
 
+def test_identical_pages_share_the_requests_but_keep_every_region_on_pause_and_retry(tmp_path):
+    pdf = printed_pdf(tmp_path / "repeated.pdf", [CROSSING, CROSSING])
+    broken = {"p1-r2"}
+    asked = Asked(lambda region, reading: first_line(reading) if region in broken else reading)
+    workflow, project_id, provider = crossing_project(tmp_path, pdf, answer=asked)
+    ids = [f"p{page}-r{region}" for page in (1, 2) for region in range(1, 5)]
+    tokens = SCRIPTED_USAGE["input"] + SCRIPTED_USAGE["output"]
+
+    project = workflow.run(project_id)
+
+    assert "p1-r2, p2-r2" in step(project, "ocr")["message"]
+    paused = workflow.report(project_id)["sections"]["ocr"]
+    assert [row["region"] for row in paused["regions"]] == ids
+    assert [row["region"] for row in paused["regions"] if row["outcome"] == "failed"] == ["p1-r2", "p2-r2"]
+    assert [row["shared_with"] for row in paused["regions"][4:]] == ids[:4]
+    assert paused["requests"] == len(provider.requests_for(PURPOSE)) == 8
+    assert paused["tokens"] == 8 * tokens
+    assert paused["request_seconds"] == round(sum(row["seconds"] for row in paused["regions"][:4]), 3)
+    assert sum(len(row["rejected"]) for row in paused["regions"]) == 5
+
+    broken.clear()
+    workflow.run(project_id)
+
+    assert asked.counts() == {"p1-r1": 1, "p1-r2": 6, "p1-r3": 1, "p1-r4": 1}
+    complete = workflow.report(project_id)["sections"]["ocr"]
+    rows = [row for page in complete["pages"] for row in page["regions"]]
+    assert [row["id"] for row in rows] == ids
+    assert [row["shared_with"] for row in rows[4:]] == ids[:4]
+    assert (complete["requests"], complete["tokens"]) == (1, tokens)
+    assert (complete["reused"]["requests"], complete["reused"]["tokens"]) == (3, 3 * tokens)
+    assert sum(row["attempts"] for row in rows) == 4
+    assert read_words(workflow, project_id, 0) == read_words(workflow, project_id, 1)
+
+
 def test_the_report_of_a_paused_run_shows_the_regions_read_and_every_refused_attempt_of_a_failed_region(
         tmp_path, crossing_pdf):
     asked = Asked(lambda region, reading: first_line(reading) if region == "p1-r2" else reading)

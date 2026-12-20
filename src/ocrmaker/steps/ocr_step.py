@@ -53,6 +53,7 @@ import numpy
 import pymupdf
 
 from .. import aireading, inkgaps, inkplacement, tessdata, tesseract
+from ..aireading import FAILED, READ, REUSED
 from ..errors import StepError
 from ..language import INVALID_OUTPUT, LanguageError, normalized_usage
 from ..pages import PREPARED_STEP, apply_rect, invert, multiply, read_pages, union, upright
@@ -260,16 +261,6 @@ class PlannedRegion:
     to_page: list[float]
 
 
-class RegionFailed(Exception):
-    """A region the AI did not read in `aireading.ATTEMPTS` requests: `refusals` say why each attempt was refused
-    (see `ocrmaker.words`), `seconds` and `usage` are of them all."""
-
-    def __init__(self, region_id: str, local_words: int, refusals: list[dict], seconds: float, usage: dict | None):
-        super().__init__(f"{region_id}: {refusals[-1]['reason']}")
-        self.region_id, self.local_words, self.refusals = region_id, local_words, refusals
-        self.seconds, self.usage = seconds, usage
-
-
 class _Halted(Exception):
     """A request not sent because another region's request stopped the run (usage limit, login, timeout…)."""
 
@@ -284,7 +275,7 @@ class RegionReader:
     ones were refused. Each reading is stored the moment it is kept, in the worker that read it, so a failure of
     another region, a stop or a failed run loses no reading that arrived.
 
-    `wait` (main thread only, as `ctx.progress` and `ctx.checkpoint` are) returns every key's reading. A region
+    `wait` (main thread only, as `ctx.progress` and `ctx.checkpoint` are) returns every region's reading. A region
     that failed every attempt does not stop the others: once all are read, `wait` pauses the step (a StepError
     naming each failed region and why, with the action READ_AGAIN). Any other error (usage limit, login, timeout,
     a stop) stops the run at once: requests not sent yet are dropped, those in flight finish (and are stored),
@@ -292,8 +283,8 @@ class RegionReader:
 
     def __init__(self, ctx: StepContext, parallel: int):
         self.ctx = ctx
-        self.stored: dict[str, dict] = {}  # taken over without a request
-        self._regions: dict[str, tuple[str, int]] = {}  # key -> (the first region submitted with it, local words)
+        self._plan = aireading.ReadingPlan()
+        self._stored: dict[str, dict] = {}
         self._futures: dict[str, Future] = {}
         self._halted = threading.Event()
         self._pool = ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="ai-reading")
@@ -305,14 +296,13 @@ class RegionReader:
         self._halted.set()
         self._pool.shutdown(wait=True, cancel_futures=True)
 
-    def submit(self, key: str, region_id: str, image: Path, size: tuple[int, int], local_words: int) -> None:
+    def submit(self, key: str | None, region_id: str, image: Path, size: tuple[int, int], local_words: int) -> None:
         """Read a region (`local_words`: Local OCR's words in it, the measure of a complete answer)."""
-        if key in self.stored or key in self._futures:
+        if not self._plan.add(region_id, key, local_words):
             return
-        self._regions[key] = (region_id, local_words)
         stored = self.ctx.cache.get(key)
         if stored is not None:
-            self.stored[key] = stored
+            self._stored[key] = {**stored, "outcome": REUSED}
             return
         self._futures[key] = self._pool.submit(self._read, key, region_id, image, size, local_words)
 
@@ -344,7 +334,7 @@ class RegionReader:
                     reading.update(attempts=attempt, seconds=round(seconds + spent, 3),
                                    usage=aireading.summed_usage(usages), rejected=refusals)
                     self.ctx.cache.put(key, reading)
-                    return reading
+                    return {**reading, "outcome": READ}
                 reason, words = TOO_FEW_WORDS, aireading.word_count(reading["lines"])
             seconds += spent
             usages.append(usage)
@@ -353,43 +343,34 @@ class RegionReader:
             refusals.append(refusal)
             self.ctx.record("ai_reading_rejected", region=region_id, local_words=local_words, **refusal,
                             **({"detail": detail} if detail else {}))
-        raise RegionFailed(region_id, local_words, refusals, round(seconds, 3), aireading.summed_usage(usages))
+        return {"outcome": FAILED, "attempts": len(refusals), "seconds": round(seconds, 3),
+                "usage": aireading.summed_usage(usages), "rejected": refusals}
 
     def wait(self) -> dict[str, dict]:
         total = len(self._futures)
-        keys = {future: key for key, future in self._futures.items()}
-        waiting, failed = set(keys), {}
+        waiting = set(self._futures.values())
         while waiting:
             self.ctx.checkpoint()
             self.ctx.progress(total - len(waiting), total, f"AI přečetla {total - len(waiting)} z {total} oblastí")
             done, waiting = wait(waiting, timeout=WAIT_SECONDS, return_when=FIRST_EXCEPTION)
             for future in done:
                 exc = future.exception()
-                if isinstance(exc, RegionFailed):
-                    failed[keys[future]] = exc
-                elif exc is not None and not isinstance(exc, _Halted):
+                if exc is not None and not isinstance(exc, _Halted):
                     for other in waiting:
                         other.cancel()
                     wait(waiting)
                     raise exc
         self.ctx.progress(total, total, f"AI přečetla {total} z {total} oblastí")
+        readings = self._stored | {key: future.result() for key, future in self._futures.items()}
+        regions = self._plan.outcomes(readings)
+        failed = [region_id for region_id, reading in regions.items() if reading["outcome"] == FAILED]
         if failed:
-            self.ctx.record("ai_reading_paused",
-                            regions=[self._outcome(key, failed.get(key)) for key in self._regions])
-            raise _paused([failed[key] for key in self._futures if key in failed])
-        return self.stored | {key: future.result() for key, future in self._futures.items()}
-
-    def _outcome(self, key: str, failure: RegionFailed | None) -> dict:
-        """How a key's region came out of a paused run (the diagnostic record "ai_reading_paused")."""
-        region_id, local_words = self._regions[key]
-        if failure is not None:
-            return {"region": region_id, "outcome": FAILED, "local_words": local_words,
-                    "attempts": len(failure.refusals), "seconds": failure.seconds, "usage": failure.usage,
-                    "rejected": failure.refusals}
-        reused = key in self.stored
-        reading = self.stored[key] if reused else self._futures[key].result()
-        return {"region": region_id, "outcome": REUSED if reused else READ, "local_words": local_words,
-                **{name: reading[name] for name in ("attempts", "seconds", "usage", "rejected")}}
+            fields = ("outcome", "shared_with", "local_words", "attempts", "seconds", "usage", "rejected")
+            self.ctx.record("ai_reading_paused", regions=[
+                {"region": region_id, **{name: reading.get(name) for name in fields}}
+                for region_id, reading in regions.items()])
+            raise _paused(failed, regions)
+        return regions
 
 
 # How long the main thread waits for readings between two looks at a stop.
@@ -397,8 +378,6 @@ WAIT_SECONDS = 0.5
 # Why an answer was refused (see `ocrmaker.words`): it did not have the reading's form, it was not JSON, or it held
 # too few words (`aireading.incomplete`).
 MALFORMED, NOT_JSON, TOO_FEW_WORDS = "malformed", "not_json", "incomplete"
-# How a region came out of a paused run: read in it, taken over from the stored readings, or failed.
-READ, REUSED, FAILED = "read", "reused", "failed"
 # The action a paused step offers: run again, which reads only the regions not stored yet.
 READ_AGAIN = "read_failed_regions"
 
@@ -419,13 +398,16 @@ def _refused_czech(refusal: dict, local_words: int) -> str:
     return {MALFORMED: "odpověď v chybném tvaru", NOT_JSON: "odpověď, která není platný JSON"}[refusal["reason"]]
 
 
-def _paused(failures: list[RegionFailed]) -> StepError:
-    """The pause after regions the AI did not read: each named with why its last attempt was refused."""
+def _paused(failures: list[str], regions: dict[str, dict]) -> StepError:
+    """Name every affected region, with the reason its shared reading failed."""
     one = len(failures) == 1
-    named = ", ".join(failure.region_id for failure in failures)
-    last = {failure.region_id: _refused_czech(failure.refusals[-1], failure.local_words) for failure in failures}
-    why = (f"naposledy {last[failures[0].region_id]}" if one else
-           "; ".join(f"{failure.region_id} naposledy {last[failure.region_id]}" for failure in failures))
+    named = ", ".join(failures)
+    reasons = []
+    for region_id in failures:
+        reading = regions[regions[region_id].get("shared_with", region_id)]
+        last = _refused_czech(reading["rejected"][-1], reading["local_words"])
+        reasons.append(f"naposledy {last}" if one else f"{region_id} naposledy {last}")
+    why = "; ".join(reasons)
     return StepError(
         f"AI nepřečetla {'celou oblast' if one else 'celé oblasti'} {named} ani na {aireading.ATTEMPTS} pokusů "
         f"({why}). Ostatní oblasti jsou přečtené a uložené. Spusťte krok znovu (přečte jen to, co chybí), nebo "
@@ -449,17 +431,13 @@ def plan_page_regions(ctx: StepContext, page: dict, grey: numpy.ndarray, layout_
         if crop.pixels.size:  # a crop off the raster has nothing to read
             key = aireading.reading_key(crop)
             ctx.output.write_bytes(name, crop.png())
-            reader.submit(key, region["id"], ctx.output.path(name), crop.size, local_words)
+        reader.submit(key, region["id"], ctx.output.path(name), crop.size, local_words)
         planned.append(PlannedRegion(record, key, crop.size, crop.degrees, crop.box, crop.to_page))
     return planned
 
 
-def place_page_regions(page: dict, grey: numpy.ndarray, planned: list[PlannedRegion], readings: dict[str, dict],
-                       taken: set[str]) -> dict:
-    """The page file of a page whose layout regions an AI read: each region's reading (by its key in `readings`)
-    with its words placed on the ink (`inkplacement.place`). A region is marked reused when its reading was not
-    requested for it in this run: its key is in `taken` (stored before the run, or an earlier region's of the run;
-    each region adds its own)."""
+def place_page_regions(page: dict, grey: numpy.ndarray, planned: list[PlannedRegion], readings: dict[str, dict]) -> dict:
+    """Place each layout region's reading (by region id) on its own ink (`inkplacement.place`)."""
     dpi = sum(page["raster"]["dpi"]) / 2
     inks: dict[int, inkplacement.PageInk] = {}
     lines, records = [], []
@@ -470,7 +448,7 @@ def place_page_regions(page: dict, grey: numpy.ndarray, planned: list[PlannedReg
                             "key": None,
                             "reused": False})
             continue
-        reading = readings[region.key]
+        reading = readings[region.record["id"]]
         if region.degrees not in inks:
             inks[region.degrees] = inkplacement.PageInk(aireading.turned(grey, region.degrees), dpi)
         a, b = region.box[0], region.box[1]
@@ -494,12 +472,11 @@ def place_page_regions(page: dict, grey: numpy.ndarray, planned: list[PlannedReg
                     words[-1]["x_height"] = round(box["x_height"] * scale, 2)
             lines.append({"bbox": union(word["bbox"] for word in words), "block": -1, "paragraph": -1,
                           "region": region.record["id"], "words": words})
-        reused = region.key in taken
-        taken.add(region.key)
         records.append({**region.record, "words": sum(len(line) for line in read), "estimated": estimated,
                         **{key: reading[key] for key in ("provider", "model", "effort", "usage", "seconds",
                                                          "attempts", "rejected")},
-                        "key": region.key, "reused": reused})
+                        "key": region.key, "reused": reading["outcome"] == REUSED,
+                        "shared_with": reading.get("shared_with")})
     return {"index": page["index"], "method": AI_READING, "regions": records,
             "lines": _numbered(page["index"], lines)}
 
@@ -544,11 +521,10 @@ class OcrStep(Step):
                 self._write_page(ctx, recognised, summary, summaries, empty, time.monotonic() - started)
             ctx.progress(len(pages), len(pages), f"Stránka {len(pages)} z {len(pages)}")
             readings = reader.wait() if ai else {}
-        taken = set(reader.stored)  # the keys whose reading no region of this run asked for
         for page, raster_path, regions, local, seconds in planned:
             ctx.checkpoint()
             started = time.monotonic()
-            recognised = place_page_regions(page, inkgaps.load_grey(raster_path), regions, readings, taken)
+            recognised = place_page_regions(page, inkgaps.load_grey(raster_path), regions, readings)
             summary = {"index": page["index"], "file": page_file(page["index"]),
                        "words": sum(region["words"] for region in recognised["regions"]),
                        "estimated": sum(region["estimated"] for region in recognised["regions"]),
@@ -644,37 +620,41 @@ def _refusal_report(refusal: dict) -> dict:
 def _region_report(region: dict) -> dict:
     """How one region was read, as the preview and the report show it."""
     fields = ("id", "bbox", "method", "provider", "model", "effort", "attempts", "words", "estimated",
-              "local_words", "seconds", "reused")
+              "local_words", "seconds", "reused", "shared_with")
     return {**{key: region.get(key) for key in fields}, "tokens": _tokens(region.get("usage")),
             "rejected": [_refusal_report(refusal) for refusal in region.get("rejected") or []]}
+
+
+def _cost(regions: list[dict]) -> dict:
+    """Total attempts, request time and tokens for a set of layout regions, including refused attempts."""
+    return {"requests": sum(region["attempts"] for region in regions),
+            "request_seconds": round(sum(region["seconds"] for region in regions), 3),
+            "tokens": _tokens(aireading.summed_usage(region["usage"] for region in regions))}
 
 
 def _paused_report(regions: list[dict]) -> ReportSection:
     """The section of a paused run (`OcrStep.report_failure`) from the regions of its "ai_reading_paused" record."""
     shown = [{**{key: region[key] for key in ("region", "outcome", "local_words", "attempts", "seconds")},
-              "tokens": _tokens(region["usage"]),
+              "shared_with": region.get("shared_with"), "tokens": _tokens(region["usage"]),
               "rejected": [_refusal_report(refusal) for refusal in region["rejected"]]} for region in regions]
-    asked = [region for region in regions if region["outcome"] != REUSED]
-    requests = sum(region["attempts"] for region in asked)
-    seconds = round(sum(region["seconds"] for region in asked), 3)
-    tokens = _tokens(aireading.summed_usage(region["usage"] for region in asked))
+    spent = _cost([region for region in regions if region["attempts"] and region["outcome"] != REUSED])
     counts = Counter(region["outcome"] for region in regions)
     summary = [f"The step paused: the AI did not read {counts[FAILED]} of {len(regions)} layout regions in "
-               f"{aireading.ATTEMPTS} attempts each. The other regions are read and stored ({counts[READ]} read in "
-               f"this run, {counts[REUSED]} taken over from earlier readings without a request). This run sent "
-               f"{requests} reading requests: {seconds} s of request time summed over parallel requests, "
-               f"{'unknown' if tokens is None else tokens} tokens.", "",
+               f"{aireading.ATTEMPTS} attempts per distinct crop. {counts[READ]} regions were read in this run "
+               f"and {counts[REUSED]} reused a reading without a request. This run sent "
+               f"{spent['requests']} reading requests: {spent['request_seconds']} s of request time summed over "
+               f"parallel requests, {'unknown' if spent['tokens'] is None else spent['tokens']} tokens.", "",
                "| Region | Outcome | Attempts | Seconds | Tokens |", "|---|---|---|---|---|"]
     for region in shown:
-        summary.append(f"| {region['region']} | {region['outcome']} | {region['attempts']} | {region['seconds']} | "
-                       f"{'' if region['tokens'] is None else region['tokens']} |")
+        shared = f", shared with {region['shared_with']}" if region["shared_with"] else ""
+        summary.append(f"| {region['region']} | {region['outcome']}{shared} | {region['attempts']} | "
+                       f"{region['seconds']} | {'' if region['tokens'] is None else region['tokens']} |")
         if region["outcome"] == FAILED:
             summary += [f"| {region['region']} | refused: {_refused(refusal, region['local_words'])} | "
                         f"{refusal['attempt']} | {refusal['seconds']} | "
                         f"{'' if refusal['tokens'] is None else refusal['tokens']} |"
                         for refusal in region["rejected"]]
-    return ReportSection("AI reading", {"method": AI_READING, "paused": True, "requests": requests,
-                                        "request_seconds": seconds, "tokens": tokens, "regions": shown}, summary)
+    return ReportSection("AI reading", {"method": AI_READING, "paused": True, **spent, "regions": shown}, summary)
 
 
 def _spent(regions: list[dict]) -> dict:
@@ -683,11 +663,7 @@ def _spent(regions: list[dict]) -> dict:
     asked = [region for region in regions if region["attempts"] and not region["reused"]]
     reused = [region for region in regions if region["reused"]]
 
-    def cost(chosen: list[dict]) -> dict:
-        return {"requests": sum(region["attempts"] for region in chosen),
-                "request_seconds": round(sum(region["seconds"] for region in chosen), 3),
-                "tokens": _tokens(aireading.summed_usage(region["usage"] for region in chosen))}
-    return {"read": len(asked), **cost(asked), "reused": {"regions": len(reused), **cost(reused)}}
+    return {"read": len(asked), **_cost(asked), "reused": {"regions": len(reused), **_cost(reused)}}
 
 
 def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
@@ -707,6 +683,8 @@ def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
     model = f"{reading['provider']} {reading['model']}, {reading['effort']}"
     why = f" ({', '.join(f'{count} {reason}' for reason, count in reasons.most_common())})" if reasons else ""
     reused = spent["reused"]
+    shared = sum(bool(region.get("shared_with")) for region in every)
+    stored = reused["regions"] - shared
 
     def tokens(value) -> str:
         return "unknown" if value is None else str(value)
@@ -717,9 +695,10 @@ def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
                f"{spent['request_seconds']} s of request time summed over parallel requests, "
                f"{tokens(spent['tokens'])} tokens; the step took {step_seconds} s of wall-clock time."
                + (f" {again} regions were asked again after an invalid or incomplete answer." if again else "")
-               + (f" {reused['regions']} regions were taken over from earlier readings without a request; those "
+               + (f" {stored} regions were taken over from earlier readings without a request; those "
                   f"readings had taken {reused['requests']} requests, {reused['request_seconds']} s and "
-                  f"{tokens(reused['tokens'])} tokens." if reused["regions"] else ""), ""]
+                  f"{tokens(reused['tokens'])} tokens." if stored else "")
+               + (f" {shared} regions shared a reading with another region in this run." if shared else ""), ""]
     shown = pages
     if len(pages) > REPORTED_PAGES:  # the pages with the most estimated boxes
         shown = sorted(pages, key=lambda page: (-page["estimated"], page["index"]))[:REPORTED_PAGES // 2]
@@ -735,7 +714,11 @@ def _ai_report(result: StepResult, recognised: dict) -> ReportSection:
     for page in shown:
         for region in page["regions"]:
             by = (f"{METHODS[region['method']]} ({region['provider']} {region['model']}, {region['effort']})"
-                  if region["provider"] else METHODS[region["method"]]) + (", reused" if region["reused"] else "")
+                  if region["provider"] else METHODS[region["method"]])
+            if region["shared_with"]:
+                by += f", shared with {region['shared_with']}"
+            elif region["reused"]:
+                by += ", reused"
             summary.append(f"| {page['index'] + 1} | {region['id']} | {by} | {region['words']} | "
                            f"{region['estimated']} | {region['seconds']} | "
                            f"{'' if region['tokens'] is None else region['tokens']} | {region['attempts']} |")

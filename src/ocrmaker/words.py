@@ -66,11 +66,14 @@ A page file under AI reading adds how each region was read, in the regions' orde
                   "words": 84, "estimated": 1, "local_words": 83,  # local: Local OCR's confident words
                                                                     # (aireading.confident_words)
                   "key": "3f9a…",              # its stored reading's key (aireading.reading_key), null off the raster
-                  "reused": false}],           # true: taken over without a request of this run (StepCache)
+                  "reused": false,             # true: taken from storage or shared with a preceding region
+                  "shared_with": null}],       # first region id for the same crop in this run, if any
      "lines": [...]}
 
-A reused region's "seconds", "usage", "attempts" and "rejected" are those of the requests that read it in an
-earlier run; a page's "reused" sums them apart from the requests of this run. A region off the raster has
+A reading taken from storage keeps the "seconds", "usage", "attempts" and "rejected" of the earlier run.
+A page's "reused" sums them apart from this run's requests. For identical crops only the first region carries
+these costs. Later regions name it in "shared_with" and have zero attempts, time and tokens. Older results
+omit "shared_with". A region off the raster has
 "attempts" 0, no crop and no words. Lines follow the regions' order, each region's lines the AI's order (top to
 bottom as printed), with "block" and "paragraph" -1 and no "baseline". A word differs from Local OCR's:
 "confidence" is null (never invented), there are no "chars", and it carries
