@@ -1,0 +1,657 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-20T14:10:26Z",
+  "title": "Design System: AI-OCR-maker",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Action teal",
+        "canonical": "#087f8c",
+        "tonalRamp": [
+          "oklch(15% 0.0323 207.5)",
+          "oklch(26% 0.0535 207.5)",
+          "oklch(38% 0.0710 207.5)",
+          "oklch(50% 0.0922 207.5)",
+          "oklch(62% 0.0922 207.5)",
+          "oklch(74% 0.0710 207.5)",
+          "oklch(86% 0.0406 207.5)",
+          "oklch(95% 0.0184 207.5)"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Deep teal hover",
+        "canonical": "#066c77",
+        "tonalRamp": [
+          "oklch(15% 0.0287 207.3)",
+          "oklch(26% 0.0476 207.3)",
+          "oklch(38% 0.0631 207.3)",
+          "oklch(50% 0.0820 207.3)",
+          "oklch(62% 0.0820 207.3)",
+          "oklch(74% 0.0631 207.3)",
+          "oklch(86% 0.0361 207.3)",
+          "oklch(95% 0.0164 207.3)"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Focus teal",
+        "canonical": "#076672",
+        "tonalRamp": [
+          "oklch(15% 0.0276 209.1)",
+          "oklch(26% 0.0458 209.1)",
+          "oklch(38% 0.0607 209.1)",
+          "oklch(50% 0.0789 209.1)",
+          "oklch(62% 0.0789 209.1)",
+          "oklch(74% 0.0607 209.1)",
+          "oklch(86% 0.0347 209.1)",
+          "oklch(95% 0.0158 209.1)"
+        ]
+      },
+      "on-accent": {
+        "role": "primary",
+        "displayName": "White on teal",
+        "canonical": "#fff",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(50% 0.0000 0.0)",
+          "oklch(62% 0.0000 0.0)",
+          "oklch(74% 0.0000 0.0)",
+          "oklch(86% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Pale teal",
+        "canonical": "#e4f3f3",
+        "tonalRamp": [
+          "oklch(15% 0.0055 196.9)",
+          "oklch(26% 0.0092 196.9)",
+          "oklch(38% 0.0122 196.9)",
+          "oklch(50% 0.0159 196.9)",
+          "oklch(62% 0.0159 196.9)",
+          "oklch(74% 0.0122 196.9)",
+          "oklch(86% 0.0070 196.9)",
+          "oklch(95% 0.0032 196.9)"
+        ]
+      },
+      "accent-border": {
+        "role": "primary",
+        "displayName": "Teal border",
+        "canonical": "#bce0e2",
+        "tonalRamp": [
+          "oklch(15% 0.0132 200.6)",
+          "oklch(26% 0.0219 200.6)",
+          "oklch(38% 0.0291 200.6)",
+          "oklch(50% 0.0378 200.6)",
+          "oklch(62% 0.0378 200.6)",
+          "oklch(74% 0.0291 200.6)",
+          "oklch(86% 0.0167 200.6)",
+          "oklch(95% 0.0076 200.6)"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Cool gray workspace",
+        "canonical": "#f5f6f8",
+        "tonalRamp": [
+          "oklch(15% 0.0010 264.5)",
+          "oklch(26% 0.0017 264.5)",
+          "oklch(38% 0.0022 264.5)",
+          "oklch(50% 0.0029 264.5)",
+          "oklch(62% 0.0029 264.5)",
+          "oklch(74% 0.0022 264.5)",
+          "oklch(86% 0.0013 264.5)",
+          "oklch(95% 0.0006 264.5)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "White panel",
+        "canonical": "#fff",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(50% 0.0000 0.0)",
+          "oklch(62% 0.0000 0.0)",
+          "oklch(74% 0.0000 0.0)",
+          "oklch(86% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Blue-black text",
+        "canonical": "#172a34",
+        "tonalRamp": [
+          "oklch(15% 0.0109 232.5)",
+          "oklch(26% 0.0180 232.5)",
+          "oklch(38% 0.0239 232.5)",
+          "oklch(50% 0.0310 232.5)",
+          "oklch(62% 0.0310 232.5)",
+          "oklch(74% 0.0239 232.5)",
+          "oklch(86% 0.0136 232.5)",
+          "oklch(95% 0.0062 232.5)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Slate text",
+        "canonical": "#526370",
+        "tonalRamp": [
+          "oklch(15% 0.0103 241.2)",
+          "oklch(26% 0.0171 241.2)",
+          "oklch(38% 0.0227 241.2)",
+          "oklch(50% 0.0294 241.2)",
+          "oklch(62% 0.0294 241.2)",
+          "oklch(74% 0.0227 241.2)",
+          "oklch(86% 0.0130 241.2)",
+          "oklch(95% 0.0059 241.2)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Pale gray border",
+        "canonical": "#e0e5e9",
+        "tonalRamp": [
+          "oklch(15% 0.0027 241.7)",
+          "oklch(26% 0.0044 241.7)",
+          "oklch(38% 0.0059 241.7)",
+          "oklch(50% 0.0077 241.7)",
+          "oklch(62% 0.0077 241.7)",
+          "oklch(74% 0.0059 241.7)",
+          "oklch(86% 0.0034 241.7)",
+          "oklch(95% 0.0015 241.7)"
+        ]
+      },
+      "chip": {
+        "role": "neutral",
+        "displayName": "Gray badge and viewer surround",
+        "canonical": "#e9edf0",
+        "tonalRamp": [
+          "oklch(15% 0.0021 239.8)",
+          "oklch(26% 0.0034 239.8)",
+          "oklch(38% 0.0045 239.8)",
+          "oklch(50% 0.0059 239.8)",
+          "oklch(62% 0.0059 239.8)",
+          "oklch(74% 0.0045 239.8)",
+          "oklch(86% 0.0026 239.8)",
+          "oklch(95% 0.0012 239.8)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Gray hover",
+        "canonical": "#f0f4f5",
+        "tonalRamp": [
+          "oklch(15% 0.0016 214.3)",
+          "oklch(26% 0.0026 214.3)",
+          "oklch(38% 0.0034 214.3)",
+          "oklch(50% 0.0045 214.3)",
+          "oklch(62% 0.0045 214.3)",
+          "oklch(74% 0.0034 214.3)",
+          "oklch(86% 0.0020 214.3)",
+          "oklch(95% 0.0009 214.3)"
+        ]
+      },
+      "warning": {
+        "role": "semantic",
+        "displayName": "Amber warning",
+        "canonical": "#98600d",
+        "tonalRamp": [
+          "oklch(15% 0.0396 68.9)",
+          "oklch(26% 0.0656 68.9)",
+          "oklch(38% 0.0871 68.9)",
+          "oklch(50% 0.1132 68.9)",
+          "oklch(62% 0.1132 68.9)",
+          "oklch(74% 0.0871 68.9)",
+          "oklch(86% 0.0498 68.9)",
+          "oklch(95% 0.0226 68.9)"
+        ]
+      },
+      "warning-light": {
+        "role": "semantic",
+        "displayName": "Amber warning surface",
+        "canonical": "#fff5df",
+        "tonalRamp": [
+          "oklch(15% 0.0108 86.5)",
+          "oklch(26% 0.0179 86.5)",
+          "oklch(38% 0.0237 86.5)",
+          "oklch(50% 0.0308 86.5)",
+          "oklch(62% 0.0308 86.5)",
+          "oklch(74% 0.0237 86.5)",
+          "oklch(86% 0.0135 86.5)",
+          "oklch(95% 0.0062 86.5)"
+        ]
+      },
+      "error": {
+        "role": "semantic",
+        "displayName": "Red error",
+        "canonical": "#ab3535",
+        "tonalRamp": [
+          "oklch(15% 0.0540 24.5)",
+          "oklch(26% 0.0894 24.5)",
+          "oklch(38% 0.1187 24.5)",
+          "oklch(50% 0.1542 24.5)",
+          "oklch(62% 0.1542 24.5)",
+          "oklch(74% 0.1187 24.5)",
+          "oklch(86% 0.0678 24.5)",
+          "oklch(95% 0.0308 24.5)"
+        ]
+      },
+      "error-light": {
+        "role": "semantic",
+        "displayName": "Red error surface",
+        "canonical": "#fff0ef",
+        "tonalRamp": [
+          "oklch(15% 0.0057 22.1)",
+          "oklch(26% 0.0095 22.1)",
+          "oklch(38% 0.0126 22.1)",
+          "oklch(50% 0.0163 22.1)",
+          "oklch(62% 0.0163 22.1)",
+          "oklch(74% 0.0126 22.1)",
+          "oklch(86% 0.0072 22.1)",
+          "oklch(95% 0.0033 22.1)"
+        ]
+      },
+      "error-border": {
+        "role": "semantic",
+        "displayName": "Red error border",
+        "canonical": "#efcaca",
+        "tonalRamp": [
+          "oklch(15% 0.0147 18.0)",
+          "oklch(26% 0.0243 18.0)",
+          "oklch(38% 0.0323 18.0)",
+          "oklch(50% 0.0419 18.0)",
+          "oklch(62% 0.0419 18.0)",
+          "oklch(74% 0.0323 18.0)",
+          "oklch(86% 0.0185 18.0)",
+          "oklch(95% 0.0084 18.0)"
+        ]
+      },
+      "running": {
+        "role": "semantic",
+        "displayName": "Running blue",
+        "canonical": "#3f78b5",
+        "tonalRamp": [
+          "oklch(15% 0.0394 251.9)",
+          "oklch(26% 0.0653 251.9)",
+          "oklch(38% 0.0867 251.9)",
+          "oklch(50% 0.1126 251.9)",
+          "oklch(62% 0.1126 251.9)",
+          "oklch(74% 0.0867 251.9)",
+          "oklch(86% 0.0495 251.9)",
+          "oklch(95% 0.0225 251.9)"
+        ]
+      },
+      "running-bg": {
+        "role": "semantic",
+        "displayName": "Running blue surface",
+        "canonical": "#eef4fa",
+        "tonalRamp": [
+          "oklch(15% 0.0036 247.9)",
+          "oklch(26% 0.0060 247.9)",
+          "oklch(38% 0.0079 247.9)",
+          "oklch(50% 0.0103 247.9)",
+          "oklch(62% 0.0103 247.9)",
+          "oklch(74% 0.0079 247.9)",
+          "oklch(86% 0.0045 247.9)",
+          "oklch(95% 0.0021 247.9)"
+        ]
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "Bright teal",
+        "canonical": "#2bb3c0",
+        "tonalRamp": [
+          "oklch(15% 0.0389 204.8)",
+          "oklch(26% 0.0645 204.8)",
+          "oklch(38% 0.0856 204.8)",
+          "oklch(50% 0.1111 204.8)",
+          "oklch(62% 0.1111 204.8)",
+          "oklch(74% 0.0856 204.8)",
+          "oklch(86% 0.0489 204.8)",
+          "oklch(95% 0.0222 204.8)"
+        ]
+      },
+      "dark-accent-strong": {
+        "role": "primary",
+        "displayName": "Bright focus teal",
+        "canonical": "#6fd3dc",
+        "tonalRamp": [
+          "oklch(15% 0.0331 203.2)",
+          "oklch(26% 0.0548 203.2)",
+          "oklch(38% 0.0728 203.2)",
+          "oklch(50% 0.0945 203.2)",
+          "oklch(62% 0.0945 203.2)",
+          "oklch(74% 0.0728 203.2)",
+          "oklch(86% 0.0416 203.2)",
+          "oklch(95% 0.0189 203.2)"
+        ]
+      },
+      "dark-bg": {
+        "role": "neutral",
+        "displayName": "Dark workspace",
+        "canonical": "#0f171c",
+        "tonalRamp": [
+          "oklch(15% 0.0055 236.0)",
+          "oklch(26% 0.0091 236.0)",
+          "oklch(38% 0.0120 236.0)",
+          "oklch(50% 0.0156 236.0)",
+          "oklch(62% 0.0156 236.0)",
+          "oklch(74% 0.0120 236.0)",
+          "oklch(86% 0.0069 236.0)",
+          "oklch(95% 0.0031 236.0)"
+        ]
+      },
+      "dark-paper": {
+        "role": "neutral",
+        "displayName": "Dark panel",
+        "canonical": "#172228",
+        "tonalRamp": [
+          "oklch(15% 0.0067 232.4)",
+          "oklch(26% 0.0112 232.4)",
+          "oklch(38% 0.0148 232.4)",
+          "oklch(50% 0.0193 232.4)",
+          "oklch(62% 0.0193 232.4)",
+          "oklch(74% 0.0148 232.4)",
+          "oklch(86% 0.0085 232.4)",
+          "oklch(95% 0.0039 232.4)"
+        ]
+      },
+      "dark-field": {
+        "role": "neutral",
+        "displayName": "Dark field",
+        "canonical": "#111b20",
+        "tonalRamp": [
+          "oklch(15% 0.0061 230.2)",
+          "oklch(26% 0.0102 230.2)",
+          "oklch(38% 0.0135 230.2)",
+          "oklch(50% 0.0175 230.2)",
+          "oklch(62% 0.0175 230.2)",
+          "oklch(74% 0.0135 230.2)",
+          "oklch(86% 0.0077 230.2)",
+          "oklch(95% 0.0035 230.2)"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Light text",
+        "canonical": "#dfe8ec",
+        "tonalRamp": [
+          "oklch(15% 0.0039 226.0)",
+          "oklch(26% 0.0064 226.0)",
+          "oklch(38% 0.0085 226.0)",
+          "oklch(50% 0.0111 226.0)",
+          "oklch(62% 0.0111 226.0)",
+          "oklch(74% 0.0085 226.0)",
+          "oklch(86% 0.0049 226.0)",
+          "oklch(95% 0.0022 226.0)"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Light slate text",
+        "canonical": "#8fa1ab",
+        "tonalRamp": [
+          "oklch(15% 0.0088 232.0)",
+          "oklch(26% 0.0146 232.0)",
+          "oklch(38% 0.0193 232.0)",
+          "oklch(50% 0.0251 232.0)",
+          "oklch(62% 0.0251 232.0)",
+          "oklch(74% 0.0193 232.0)",
+          "oklch(86% 0.0110 232.0)",
+          "oklch(95% 0.0050 232.0)"
+        ]
+      },
+      "dark-line": {
+        "role": "neutral",
+        "displayName": "Dark gray border",
+        "canonical": "#2a3a42",
+        "tonalRamp": [
+          "oklch(15% 0.0088 230.0)",
+          "oklch(26% 0.0146 230.0)",
+          "oklch(38% 0.0194 230.0)",
+          "oklch(50% 0.0252 230.0)",
+          "oklch(62% 0.0252 230.0)",
+          "oklch(74% 0.0194 230.0)",
+          "oklch(86% 0.0111 230.0)",
+          "oklch(95% 0.0050 230.0)"
+        ]
+      },
+      "dark-chip": {
+        "role": "neutral",
+        "displayName": "Dark badge and viewer surround",
+        "canonical": "#24343c",
+        "tonalRamp": [
+          "oklch(15% 0.0089 230.2)",
+          "oklch(26% 0.0148 230.2)",
+          "oklch(38% 0.0196 230.2)",
+          "oklch(50% 0.0255 230.2)",
+          "oklch(62% 0.0255 230.2)",
+          "oklch(74% 0.0196 230.2)",
+          "oklch(86% 0.0112 230.2)",
+          "oklch(95% 0.0051 230.2)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Interface body",
+        "purpose": "Default workspace text and controls."
+      },
+      "project-title": {
+        "displayName": "Project title",
+        "purpose": "Names the active project."
+      },
+      "step-title": {
+        "displayName": "Step heading",
+        "purpose": "Names the current preview."
+      },
+      "step-label": {
+        "displayName": "Workflow tile label",
+        "purpose": "Identifies a step in the horizontal sequence."
+      },
+      "review-text": {
+        "displayName": "Transcription",
+        "purpose": "Makes printed words and table text easy to inspect."
+      },
+      "shortcut": {
+        "displayName": "Layout shortcut",
+        "purpose": "Shows a keyboard command in a compact keycap."
+      }
+    },
+    "shadows": [
+      {
+        "name": "preview-page",
+        "value": "0 2px 14px #0003",
+        "purpose": "Separates a scan from the shared viewer."
+      },
+      {
+        "name": "layout-page",
+        "value": "0 1px 6px #0003",
+        "purpose": "Separates the scan and transient tools from their surroundings in Rozvržení."
+      },
+      {
+        "name": "layout-panel",
+        "value": "0 6px 30px #0004",
+        "purpose": "Lifts floating controls within the layout editor."
+      },
+      {
+        "name": "dialog",
+        "value": "0 12px 32px #172a3433",
+        "purpose": "Lifts a modal above its tinted, blurred backdrop."
+      },
+      {
+        "name": "toast",
+        "value": "0 8px 30px #0002",
+        "purpose": "Lifts the global status message above the workspace."
+      },
+      {
+        "name": "suggested-queue-item",
+        "value": "inset 0 -3px 0 #e67700",
+        "purpose": "Marks a queue item with a propagation suggestion when it is unselected."
+      }
+    ],
+    "motion": [
+      {
+        "name": "button-background",
+        "value": "background .12s",
+        "purpose": "Transitions button hover feedback."
+      },
+      {
+        "name": "project-tools",
+        "value": "opacity .12s",
+        "purpose": "Reveals project actions."
+      },
+      {
+        "name": "layout-location",
+        "value": "le-flash 1.4s ease-out 1",
+        "purpose": "Briefly highlights a located region."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sidebar-max-width",
+        "value": "1150px"
+      },
+      {
+        "name": "review-stack-max-width",
+        "value": "1100px"
+      },
+      {
+        "name": "compact-max-width",
+        "value": "760px"
+      },
+      {
+        "name": "viewer-help-max-width",
+        "value": "680px"
+      },
+      {
+        "name": "compact-landscape-min-width",
+        "value": "580px"
+      },
+      {
+        "name": "viewer-grid-max-width",
+        "value": "425px"
+      },
+      {
+        "name": "brand-symbol-max-width",
+        "value": "360px"
+      },
+      {
+        "name": "short-window-max-height",
+        "value": "800px"
+      },
+      {
+        "name": "review-crop-max-height",
+        "value": "650px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Starts processing or advances the workflow.",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">Spustit</button>",
+      "css": ".ds-button-primary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-button-primary:is(:hover,:active):enabled { background: var(--accent-hover,#066c77); }\n.ds-button-primary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-primary:disabled { opacity: .45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Offers a neutral action beside the primary action.",
+      "html": "<button type=\"button\" class=\"ds-button-secondary\">Exportovat</button>",
+      "css": ".ds-button-secondary { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s;  }\n.ds-button-secondary:is(:hover,:active):enabled { background: var(--hover,#f0f4f5); }\n.ds-button-secondary:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-secondary:disabled { opacity: .45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Destructive action",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Marks a consequential operation in a dialog.",
+      "html": "<button type=\"button\" class=\"ds-button-danger\">Smazat projekt</button>",
+      "css": ".ds-button-danger { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; color: var(--error,#ab3535); border-color: var(--error-border,#efcaca); }\n.ds-button-danger:is(:hover,:active):enabled { background: var(--error-light,#fff0ef); }\n.ds-button-danger:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-button-danger:disabled { opacity: .45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Project name field",
+      "kind": "input",
+      "refersTo": "text-input",
+      "description": "Places a persistent Czech label above the field.",
+      "html": "<label class=\"ds-field-label\">Název projektu<input class=\"ds-text-input\" placeholder=\"Podle názvu souboru\"></label>",
+      "css": ".ds-field-label { display: block; font: 14px system-ui, sans-serif; font-weight: 600; color: var(--ink,#172a34); }\n.ds-text-input { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--line,#e0e5e9); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); margin-top: 7px; }\n.ds-text-input:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }"
+    },
+    {
+      "name": "Selected project",
+      "kind": "card",
+      "refersTo": "project-card-selected",
+      "description": "Shows project metadata and a progress meter in the sidebar.",
+      "html": "<button type=\"button\" class=\"ds-project-card\"><span class=\"ds-project-name\">Obecní zpravodaj</span><span class=\"ds-project-detail\"><span>Rozpracováno</span><span>2 strany</span></span><span class=\"ds-project-bar\"><span></span></span></button>",
+      "css": ".ds-project-card { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); display: block; width: 100%; text-align: left; padding: 12px; }\n.ds-project-card:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-project-name { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ds-project-detail { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted,#526370); }\n.ds-project-bar { display: block; margin-top: 8px; height: 3px; border-radius: 3px; overflow: hidden; background: var(--chip,#e9edf0); }\n.ds-project-bar span { display: block; width: 38%; height: 100%; background: var(--accent,#087f8c); }"
+    },
+    {
+      "name": "Completed workflow step",
+      "kind": "nav",
+      "refersTo": "workflow-step-done",
+      "description": "Combines an ordinal, step title, and readable status.",
+      "html": "<button type=\"button\" class=\"ds-workflow-step\"><span class=\"ds-step-number\">10</span><span class=\"ds-step-label\">Ruční kontrola</span><span class=\"ds-step-state\">✓ Hotovo</span></button>",
+      "css": ".ds-workflow-step { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; border-color: transparent; background: var(--accent-light,#e4f3f3); min-width: 92px; border-radius: 9px; padding: 9px 4px; display: flex; flex-direction: column; gap: 4px; text-align: left; }\n.ds-workflow-step:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-step-number { font-size: 11px; font-weight: 700; color: var(--muted,#526370); }\n.ds-step-label { font-size: 12px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }\n.ds-step-state { font-size: 11px; color: var(--accent-strong,#076672); }"
+    },
+    {
+      "name": "Exported status badge",
+      "kind": "chip",
+      "refersTo": "status-badge-done",
+      "description": "Labels a completed project in the header.",
+      "html": "<span class=\"ds-status-badge\">Exportováno</span>",
+      "css": ".ds-status-badge { display: inline-block; font: 600 11px system-ui, sans-serif; background: var(--accent-light,#e4f3f3); color: var(--accent-strong,#076672); border-radius: 30px; padding: 4px 10px; }"
+    },
+    {
+      "name": "Manual review tabs",
+      "kind": "nav",
+      "refersTo": "review-tab-selected",
+      "description": "Keeps the review queue, transcription, and notes in reach.",
+      "html": "<div class=\"ds-review-tabs\" role=\"tablist\" aria-label=\"Ruční kontrola\"><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Fronta</button><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"true\">Text stránky</button><button class=\"ds-review-tab\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Poznámky</button></div>",
+      "css": ".ds-review-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line,#e0e5e9); }\n.ds-review-tab { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-review-tab:is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-review-tab[aria-selected=\"true\"] { background: var(--accent-light,#e4f3f3); border-color: var(--accent-border,#bce0e2); font-weight: 600; }\n.ds-review-tab:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }"
+    },
+    {
+      "name": "Word editor",
+      "kind": "custom",
+      "refersTo": "word-editor",
+      "description": "Places the selected wording and save action in a pale teal panel.",
+      "html": "<div class=\"ds-word-editor\"><input class=\"ds-word-field\" aria-label=\"Opravené slovo\" value=\"zpravodaj\" spellcheck=\"false\" autocomplete=\"off\"><div class=\"ds-word-actions\"><button type=\"button\" class=\"ds-word-cancel\">Zrušit</button><button type=\"button\" class=\"ds-word-save\">Uložit <kbd>Ctrl+Enter</kbd></button></div></div>",
+      "css": ".ds-word-editor { font: 14px system-ui, sans-serif; color: var(--ink,#172a34); border: 1px solid var(--accent-border,#bce0e2); background: var(--accent-light,#e4f3f3); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }\n.ds-word-field { font: 14px system-ui, sans-serif; box-sizing: border-box; border: 1px solid var(--line,#e0e5e9); border-radius: 7px; padding: 9px; width: 100%; background: var(--field,#fff); color: var(--ink,#172a34); }\n.ds-word-field:focus { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }\n.ds-word-actions button { font: 14px system-ui, sans-serif; border: 1px solid var(--line,#e0e5e9); border-radius: 8px; background: var(--paper,#fff); color: var(--ink,#172a34); padding: 9px 13px; cursor: pointer; transition: background .12s; }\n.ds-word-actions button:focus-visible { outline: 2px solid var(--focus-ring,#076672); outline-offset: 1px; }\n.ds-word-actions .ds-word-save { margin-left: auto; margin-right: 0; background: var(--accent,#087f8c); color: var(--on-accent,#fff); border-color: var(--accent,#087f8c); font-weight: 600; }\n.ds-word-actions .ds-word-save:is(:hover,:active) { background: var(--accent-hover,#066c77); }\n.ds-word-cancel:is(:hover,:active) { background: var(--hover,#f0f4f5); }\n.ds-word-actions kbd { font: inherit; font-size: 11px; opacity: .75; margin-left: 4px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Czech digitization workbench",
+    "overview": "The workbench supports the full path from importing a scan to exporting a corrected document. Its visual emphasis is on inspection. In Rozvržení, the page dominates and the overlays identify regions and their reading order. In Ruční kontrola, the scan and transcription sit side by side when space allows so the operator can verify an uncertain word against the print.\n\nCompact controls leave room for the scan. Czech labels, visible selection, and short status messages make the current step and the next available action easy to find. Neutral surfaces separate the project list, workflow, and viewer, while teal marks selection and actions that move the work forward.",
+    "keyCharacteristics": [
+      "Scan and overlays stay aligned through zoom and navigation.",
+      "Workflow tiles pair color with Czech status text and a symbol.",
+      "Editing controls keep the source near the text being corrected."
+    ],
+    "rules": [
+      {
+        "name": "The Scan Color Rule",
+        "body": "Keep the scan on its white canvas in both themes. Draw semantic outlines and translucent fills in scan coordinates. In Ruční kontrola, the red marker, dashed amber doubtful reading, violet correction, and dashed gray deletion remain the same over the scan. Dark mode lightens legend swatch borders in the surrounding interface. Reading-order numbers distinguish articles when their colors repeat.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use the existing 2px focus ring and keep it visible on the step strip, scan viewer, and editable words.",
+      "Do use text, symbols, outlines, or patterns alongside status and overlay colors.",
+      "Do retain the visible source and the current position when the user changes a view or opens a correction."
+    ],
+    "donts": [
+      "Don't apply the dark workspace palette to the printed page or recolor the scan overlays with theme tokens.",
+      "Don't use opaque overlay fills or place large labels over printed text.",
+      "Don't wrap the workflow into a second row. Keep the established scroll behavior and the selected tile reachable."
+    ]
+  }
+}
