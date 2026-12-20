@@ -1,0 +1,6 @@
+{
+  "files": ["src/ocrmaker/ui/index.html"],
+  "insertBefore": "</body>",
+  "commentSyntax": "html",
+  "cspChecked": true
+}
