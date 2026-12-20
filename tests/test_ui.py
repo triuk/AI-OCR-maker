@@ -205,3 +205,52 @@ def test_short_screen_opens_review_with_scan_in_view(page):
     page.locator('[data-step="review"]').click()
     page.locator(".review-table").wait_for()
     playwright.expect(page.locator(".viewer-stage")).to_be_in_viewport(ratio=0.7)
+
+
+def test_project_poll_cannot_replace_a_word_draft(page):
+    open_review(page)
+    page.locator(".review-table [data-target]").first.click()
+    editor = page.locator(".word-input")
+    editor.fill("Neztratit při aktualizaci")
+
+    def another_run(route):
+        data = route.fetch().json()
+        project = next(p for p in data["projects"] if p["name"].startswith("zpravodaj"))
+        project["name"] = "Druhá karta"
+        review = next(step for step in project["steps"] if step["id"] == "review")
+        review["run_id"] = "updated"
+        route.fulfill(json=data)
+
+    page.route("**/api/projects", another_run)
+    playwright.expect(page.locator("#projectName")).to_have_text("Druhá karta")
+    playwright.expect(editor).to_have_value("Neztratit při aktualizaci")
+    editor.press("Escape")
+    playwright.expect(page.locator(".review-table [data-target]").first).to_be_visible()
+
+
+def test_rerun_waits_for_note_started_during_impact_request(page):
+    page.locator(".project-card").filter(has_text="Rozvrzeni").click()
+    page.locator('[data-step="regions"]').click()
+    note = page.locator(".le-note").first
+    note.wait_for()
+    delayed = []
+    calls = []
+
+    def step(route):
+        if route.request.method == "GET":
+            delayed.append(route)
+        else:
+            calls.append("rerun")
+            route.fulfill(status=409, json={"corrections": 0, "layout": {"pages": 1, "notes": 1, "revision": "b"}})
+
+    page.route("**/steps/regions/rerun", step)
+    page.on("response", lambda r: calls.append("saved") if r.url.endswith("/layout/pages/0/note") and r.ok else None)
+    with page.expect_request("**/steps/regions/rerun"):
+        page.locator("#rerunStep").click()
+    note.fill("Nová poznámka během kontroly")
+    delayed[0].fulfill(json={"corrections": 0})
+    playwright.expect(page.locator("#rerunConfirm")).to_contain_text("1 poznámku")
+    assert calls == ["saved", "rerun"]
+    page.locator("[data-rerun-cancel]").click()
+    with page.expect_response("**/layout/pages/0/note"):
+        note.fill("")

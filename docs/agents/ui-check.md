@@ -20,10 +20,14 @@ Without Playwright the default Python suite skips the browser modules. The brows
 - Jump to the last and first pages of a 240-page PDF without loading every scan.
 - Edit a table word with the arrow keys and Enter, cancel with Esc and save with Ctrl+Enter.
 - Return to a draft after picking another word, handle a rejected save and check the crop in a small window.
-  Use arrows, Home and End on the tabs. Verify article numbers when the overlay colours repeat.
+  Keep the caret and new text when a previous save finishes. Check drafts in the queue and notes
+  when the project refreshes. Use arrows, Home and End on the tabs. Verify article numbers when the
+  overlay colours repeat and when short articles meet the top left corner of the page.
 - Scroll the legend in both directions. Check that the controls disappear when all items fit.
 - In **Rozvržení**, check that a rejected save blocks navigation and approval until resolved.
-  Check rerun warnings for layout changes even when there are no text corrections.
+  Check rerun warnings for layout changes even when there are no text corrections. Start a note
+  while the app checks the impact of a rerun. Verify that the note is saved before the rerun request.
+  An approved layout allows another AI round only after an edit withdraws approval.
   In **Pořadí**, Esc cancels and Enter commits. **Čistý sken** (S) hides the overlays in place.
 - In **Ruční kontrola → Poznámky**, create a note, change its bounds and reopen it.
 - Move between **Import** and **Rozvržení** with the same page and zoom. Press **B** for **Oblasti**,

@@ -12,33 +12,13 @@
 //
 // While the server has no layout yet (Layout not run), the read-only overlay preview (`overlayPreview` below) shows.
 (function () {
-  const {pageViewer, svg, box, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, blockBadge, api, apiUrl, esc, plural, toast} = window.ocrmaker;
 
   // ------------------------------------------------------------------ read-only overlay (no layout yet)
   const KINDS = [["article", "článek"], ["header", "záhlaví"], ["footer", "zápatí"], ["ad", "inzerát"]];
   const LABELS = Object.fromEntries(KINDS);
   const CLASSES = {article: "layout-body", header: "layout-header", footer: "layout-footer", ad: "layout-ad"};
   const COLUMNS = "abcdefghijklmnopqrstuvwxyz";
-
-  const toRaster = (page, x, y) => {
-    const [a, b, c, d, e, f] = page.raster.to_raster;
-    return [a * x + c * y + e, b * x + d * y + f];
-  };
-  function corner(page, bbox) {
-    const points = [[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[0], bbox[3]], [bbox[2], bbox[3]]]
-      .map(([x, y]) => toRaster(page, x, y));
-    return [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1]))];
-  }
-  const badgeSize = page => Math.max(page.raster.width, page.raster.height) / 70;
-
-  function badge(root, page, bbox, text, cls, tip) {
-    const size = badgeSize(page);
-    const [x, y] = corner(page, bbox);
-    const group = svg("g", {class: `block-badge ${cls}`, "data-tip": tip}, root);
-    svg("rect", {x: x - size * 0.2, y: y - size * 0.2, width: size * (0.55 * String(text).length + 0.6),
-                 height: size * 1.15, rx: size * 0.2}, group);
-    svg("text", {x: x + size * 0.1, y: y + size * 0.72, "font-size": size}, group).textContent = text;
-  }
 
   const regionLabel = region => `${region.article}${COLUMNS[region.column - 1] || region.column}`;
 
@@ -57,7 +37,7 @@
       const turned = region.orientation !== "0" ? `\nOrientace: ${region.orientation}` : "";
       const tip = `Oblast ${regionLabel(region)}: ${LABELS[region.kind] || region.kind}\n${region.title || ""}${turned}`;
       box(region.bbox, {class: `layout-block ${cls}`, "data-tip": tip}, layer);
-      badge(root, page, region.bbox, regionLabel(region), cls, tip);
+      blockBadge(root, page, region.bbox, regionLabel(region), cls, tip);
     }
     for (const spot of overlay.spots) box(spot, {class: "regions-spot", "data-tip": "Inkoust mimo oblasti"}, layer);
   }
@@ -356,7 +336,8 @@
     let viewport, clean = false;
     let sel = null, hover = null, space = false, ptr = null, orderMode = null, flash = null;
     let undoStack = [], redoStack = [], problemCursor = null, arrows = true, panel = null, toastTimer = 0;
-    let readOnly = !!project.running || !!srv.running, wasRunning = readOnly, approvalAccepted = false;
+    let readOnly = !!project.running || !!srv.running, reloadAfterRun = readOnly, approvalAccepted = false;
+    let savedRevision = 0;
     let reloading = false, disposed = false;
     const pendingParts = new Map(), noteDirty = new Set(), timers = {}, noteTimers = {};
     const failures = new Map(), saving = new Map();
@@ -421,6 +402,7 @@
     }
     // The server took an edit of page i: its answer is the page's view; the approval, if any, is withdrawn.
     function savedView(i, view) {
+      savedRevision++;
       applyMeta(i, view);
       if (srv.state === "approved") {
         srv.state = "waiting"; srv.discards = 0; approvalAccepted = false;
@@ -528,12 +510,15 @@
     }
     async function beforeLeave() {
       if (!await flush()) return false;
+      if (editingGeometry()) return false;
       if (!orderMode?.clicks.length) return true;
       hint("Potvrďte pořadí klávesou Enter nebo ho zrušte klávesou Esc.");
       scroller.focus();
       return false;
     }
     const busy = () => pendingParts.size > 0 || noteDirty.size > 0 || saving.size > 0;
+    const editingGeometry = () => !!((ptr && ptr.type !== "pan") || root.querySelector(".area-dialog[open]"));
+    const hasPending = () => busy() || !!orderMode || editingGeometry();
 
     // ---------------------------------------------------------------- undo (per page snapshots)
     function commit(i, mutate) {
@@ -672,8 +657,9 @@
     }
     function updateAreaButtons() {
       button("clean").disabled = !!orderMode;
-      button("process").disabled = readOnly || failures.size > 0 || !!orderMode;
-      button("approve").disabled = button("process").disabled || srv.state === "approved";
+      const blocked = readOnly || failures.size > 0 || !!orderMode || srv.state === "approved";
+      button("process").disabled = blocked;
+      button("approve").disabled = blocked;
       for (const control of root.querySelectorAll('[data-act="area"], .le-page-area, .reset')) {
         control.disabled = readOnly || !!orderMode || clean;
       }
@@ -1220,7 +1206,7 @@
     }
     async function runRound() {
       try {
-        if (!await beforeLeave()) return;
+        if (!await beforeLeave() || button("process").disabled || panel !== "process" || disposed) return;
         await api(`${base}/process`, "POST");
         closePanels();
         toast("AI začíná zpracovávat vybrané strany.");
@@ -1302,7 +1288,7 @@
     const onDocPointer = e => { if (panel && !e.target.closest(".le-panel, [data-act=process], [data-act=help]")) closePanels(); };
     const onPageHide = () => { flush(); };
     const onBeforeUnload = e => {
-      if (busy() || orderMode?.clicks.length) { e.preventDefault(); e.returnValue = true; }
+      if (hasPending()) { e.preventDefault(); e.returnValue = true; }
     };
     window.addEventListener("keydown", onKeydown);
     window.addEventListener("keyup", onKeyup);
@@ -1328,13 +1314,18 @@
     // reloads the pages; a state change that did not come from this editor refreshes the status only.
     async function refreshFromServer(full) {
       reloading = true;
+      const revision = savedRevision;
       try {
         const data = await api(base);
-        if (disposed || busy()) return;
+        // A user may have started or even saved an edit while the GET was outstanding.
+        // A deferred full reload remains due on the next idle poll.
+        if (disposed || readOnly || hasPending() || revision !== savedRevision) return;
         const same = data.pages.length === srv.pages.length && data.round === srv.round
           && data.pages.every((p, i) => p.round === srv.pages[i].round);
-        if (full || !same) load(data);
-        else {
+        if (full || !same) {
+          load(data);
+          reloadAfterRun = false;
+        } else {
           Object.assign(srv, {state: data.state, discards: data.discards, kept: data.kept, running: data.running});
           data.pages.forEach((p, i) => applyMeta(i, p));
           info.forEach((_, i) => renderNotices(i));
@@ -1345,17 +1336,16 @@
     function update(current) {
       if (disposed) return;
       const running = !!current.running;
+      if (running) reloadAfterRun = true;
+      if (hasPending()) return;
       if (running !== readOnly) {
         readOnly = running;
-        if (running) { if (orderMode) cancelOrder(); ptr = null; }
         renderAll();
         info.forEach((_, i) => updateHead(i));
         updateTop();
       }
-      const ended = wasRunning && !running;
-      wasRunning = running;
-      if (running || busy() || reloading) return;
-      if (ended || (current.layout && current.layout !== srv.state)) refreshFromServer(ended);
+      if (running || reloading) return;
+      if (reloadAfterRun || (current.layout && current.layout !== srv.state)) refreshFromServer(reloadAfterRun);
     }
     function dispose() {
       if (disposed) return;
@@ -1373,7 +1363,7 @@
 
     load(srv);
     root.scrollIntoView({block: "nearest"});   // the editor is tall: bring it into view
-    window.ocrmaker.livePreview({update, dispose, beforeLeave});
+    window.ocrmaker.livePreview({update, dispose, beforeLeave, flush, hasPending});
     return true;
   }
 

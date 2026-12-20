@@ -1,4 +1,7 @@
 """Layout rendering and overlay regressions. Use generated scans and local browser routes only."""
+from itertools import combinations
+from math import dist
+
 from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
 
 
@@ -74,3 +77,27 @@ def test_review_distinguishes_articles_with_the_same_order_colour(page):
     numbers = page.locator(".review-viewer .order-badge text")
     playwright.expect(numbers).to_have_text([str(i) for i in range(1, 10)])
     playwright.expect(page.locator(".review-viewer .order-badge.order-1 text")).to_have_text(["1", "9"])
+
+
+def test_review_keeps_dense_order_badges_separate_at_the_top_left_corner(page):
+    articles = [{"number": i, "id": f"a{i}", "kind": "article",
+                 "blocks": [{"bbox": [2, top, 150, top + 10]}]}
+                for i, top in enumerate((1, 13, 25), start=1)]
+    page.route("**/steps/order/overlay/0", lambda route: route.fulfill(json={"articles": articles}))
+    open_review(page)
+    page.locator('[data-mode="order"]').click()
+    badges = page.locator(".review-viewer .order-badge")
+    playwright.expect(badges.locator("text")).to_have_text(["1", "2", "3"])
+    circles = []
+    blocks = page.locator(".review-viewer .order-block")
+    for index, badge in enumerate(badges.all()):
+        playwright.expect(badge).to_be_in_viewport(ratio=0.99)
+        box = badge.locator("circle").bounding_box()
+        radius = box["width"] / 2
+        # A free margin exists to the right. Keep each label alongside its own row.
+        row = blocks.nth(index).bounding_box()
+        assert box["x"] >= row["x"] + row["width"] - 0.1
+        assert row["y"] <= box["y"] + radius <= row["y"] + row["height"]
+        circles.append(((box["x"] + radius, box["y"] + radius), radius))
+    for (a, r), (b, s) in combinations(circles, 2):
+        assert dist(a, b) >= r + s - 0.1  # subpixel rounding

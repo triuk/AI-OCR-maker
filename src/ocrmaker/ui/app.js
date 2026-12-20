@@ -176,6 +176,7 @@ function renderSteps(p) {
   }).join("");
   $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => act(async () => {
     if (tile.dataset.step === selectedStep || !await canLeavePreview()) return;
+    disposePreview();
     hideRerunConfirm();
     selectedStep = tile.dataset.step;
     renderWorkspace();
@@ -212,6 +213,9 @@ function renderStepPreview(p) {
     if (livePreview) livePreview.update(p);
     return;
   }
+  // A run in another tab can replace the selected step. Keep the editor until the
+  // draft is resolved, then the next poll can mount the new preview.
+  if (livePreview?.hasPending?.()) return;
   previewKey = key;
   disposePreview();
   const facts = [step.started && `zahájeno ${dateTime(step.started)}`,
@@ -267,22 +271,24 @@ function askRerunConfirm(projectId, step, impact, fresh) {
     <div class="confirm-actions"><button type="button" data-rerun-cancel>Zrušit</button>
     <button type="button" class="danger" data-rerun-confirm>Zahodit změny a spustit znovu</button></div>`;
   box.querySelector("[data-rerun-cancel]").onclick = () => { hideRerunConfirm(); $("rerunStep")?.focus(); };
-  box.querySelector("[data-rerun-confirm]").onclick = () => act(async () => {
-    if (await canLeavePreview()) await postRerun(projectId, step, impact, fresh);
-  });
+  box.querySelector("[data-rerun-confirm]").onclick = () => act(() => postRerun(projectId, step, impact, fresh));
   box.hidden = false;
   box.querySelector("[data-rerun-cancel]").focus();
 }
 // fresh: the forced fresh rerun of a step that takes results over from earlier runs (step.fresh_rerun).
 async function rerunStep(projectId, step, fresh = false) {
   hideRerunConfirm();
-  if (!await canLeavePreview()) return;
+  const editor = livePreview;
+  if (editor?.flush && !await editor.flush()) return;
+  if (editor !== livePreview) return;
   const impact = await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`);
   if (currentId !== projectId || selectedStep !== step.id) return;
   if (impact.corrections || impact.layout) askRerunConfirm(projectId, step, impact, fresh);
   else await postRerun(projectId, step, impact, fresh);
 }
 async function postRerun(projectId, step, impact, fresh) {
+  // The user may have edited again while the impact request was in flight.
+  if (!await canLeavePreview()) return;
   try {
     await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST",
               {discard_corrections: impact.corrections, discard_layout: impact.layout, fresh});
@@ -307,14 +313,16 @@ let wasRunning = {};
 function openReviewAfterRun() {
   const p = current();
   if (!p) return;
+  const ended = wasRunning[p.id] && !p.running;
+  wasRunning = Object.fromEntries(projects.map(project => [project.id, project.running]));
+  if (!ended || livePreview?.hasPending?.()) return;
   const review = p.steps.find(s => s.manual && s.implemented);
   const layout = p.steps.find(s => layoutWaiting(p, s));
-  if (wasRunning[p.id] && layout) {
+  if (layout) {
     // the run stopped at Layout: the editor opens (also after a layout round)
     if (selectedStep !== layout.id) selectedStep = layout.id;
-  } else if (wasRunning[p.id] && !p.running && review && review.state === "pending" && reviewReady(p, review)
+  } else if (review && review.state === "pending" && reviewReady(p, review)
       && selectedStep !== review.id) selectedStep = review.id;
-  wasRunning = Object.fromEntries(projects.map(project => [project.id, project.running]));
 }
 
 async function refresh() {

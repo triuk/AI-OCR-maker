@@ -115,10 +115,61 @@ def test_slow_save_does_not_close_a_newer_draft_of_the_same_word(page):
     words.nth(1).click()
     words.first.click()
     editor.fill("Druhá")
+    editor.press("ArrowLeft")
     pending[0].continue_()
     playwright.expect(words.first).to_have_text("První")
+    page.keyboard.press("x")
     words.nth(1).click()
     words.first.click()
-    playwright.expect(editor).to_have_value("Druhá")
+    playwright.expect(editor).to_have_value("Druhxá")
     editor.press("Escape")
     playwright.expect(words.first).to_be_focused()
+
+
+def test_queue_drafts_survive_navigation_and_protect_unfinished_work(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    items = [{"id": words.nth(i).get_attribute("data-target"), "kind": "marker", "page": 0,
+              "hint": "", "text": "[NEČITELNÉ]", "context": {}, "bbox": [40, 40, 60, 54]} for i in range(2)]
+    page.route("**/review/queue*", lambda route: route.fulfill(json={"items": items, "counts": {"markers": 2}}))
+    page.get_by_role("tab", name="Fronta").click()
+    page.locator("[data-reconstructions]").check()
+    editor = page.get_by_label("Správný text")
+    editor.fill("Rozpracováno")
+    page.locator('[data-item="1"]').click()
+    playwright.expect(editor).to_have_value("")
+    page.locator('[data-item="0"]').click()
+    playwright.expect(editor).to_have_value("Rozpracováno")
+    page.get_by_role("tab", name="Text stránky").click()
+    page.get_by_role("tab", name="Fronta").click()
+    playwright.expect(editor).to_have_value("Rozpracováno")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.locator('[data-step="import"]').click()
+    playwright.expect(editor).to_have_value("Rozpracováno")
+
+
+def test_review_note_guard_covers_replacement_and_pending_save(page):
+    open_review(page)
+    page.get_by_role("tab", name="Poznámky").click()
+    page.locator("[data-area]").click()
+    page.locator('.area-dialog[open] [name="x"]').press("Enter")
+    editor = page.locator(".note-input")
+    editor.fill("Původní")
+    editor.press("Control+Enter")
+    note = page.locator("[data-note]").first
+    note.click()
+    editor.fill("Úprava")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    note.click()
+    playwright.expect(editor).to_have_value("Úprava")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.locator('[data-step="import"]').click()
+    playwright.expect(editor).to_have_value("Úprava")
+    pending = []
+    page.route("**/review/notes/*", lambda route: pending.append(route), times=1)
+    with page.expect_request("**/review/notes/*"):
+        editor.press("Control+Enter")
+    page.locator('[data-step="import"]').click()
+    playwright.expect(page.locator("#toast")).to_contain_text("ukládají")
+    pending[0].continue_()
+    playwright.expect(note).to_have_text("Úprava")

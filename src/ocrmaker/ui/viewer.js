@@ -35,6 +35,31 @@
     return svg("rect", {x: x0, y: y0, width: x1 - x0, height: y1 - y0, ...attrs}, parent);
   }
 
+  // Badges stay upright on rotated scans. Transform every corner before taking the bounds.
+  function toRaster(page, x, y) {
+    const [a, b, c, d, e, f] = page.raster.to_raster;
+    return [a * x + c * y + e, b * x + d * y + f];
+  }
+  function rasterBounds(page, [x0, y0, x1, y1]) {
+    const points = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => toRaster(page, x, y));
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  const orderClass = (item, number = item.number) =>
+    item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
+
+  // Number badges are sized relative to the raster so they read the same at any resolution.
+  const badgeSize = page => Math.max(page.raster.width, page.raster.height) / 70;
+
+  function blockBadge(root, page, bbox, text, cls, tip) {
+    const size = badgeSize(page);
+    const [x, y] = rasterBounds(page, bbox);
+    const group = svg("g", {class: `block-badge ${cls}`, "data-tip": tip}, root);
+    svg("rect", {x: x - size * 0.2, y: y - size * 0.2, width: size * (0.55 * String(text).length + 0.6),
+                 height: size * 1.15, rx: size * 0.2}, group);
+    svg("text", {x: x + size * 0.1, y: y + size * 0.72, "font-size": size}, group).textContent = text;
+  }
+
   async function overlayOf(project, step, index) {
     try {
       return await window.ocrmaker.api(`/projects/${project.id}/steps/${step.id}/overlay/${index}`);
@@ -477,5 +502,7 @@
     dialog.showModal();
   }
 
-  window.ocrmaker = Object.assign(window.ocrmaker || {}, {pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend});
+  window.ocrmaker = Object.assign(window.ocrmaker || {}, {
+    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, blockBadge,
+  });
 })();

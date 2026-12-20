@@ -185,3 +185,65 @@ def test_navigation_during_order_edit_keeps_the_uncommitted_selection(page):
     page.keyboard.press("Escape")
     page.locator('[data-step="import"]').click()
     expect(page.locator(".viewer-stage")).to_be_visible()
+
+
+def test_approved_layout_cannot_be_submitted_for_another_round_until_edited(page):
+    # Approval can retain notes from the previous round.
+    def retained_note(route):
+        data = route.fetch().json()
+        data["pages"][0]["note"] = "Dřívější poznámka"
+        route.fulfill(json=data)
+
+    page.route("**/layout", retained_note, times=1)
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    page.locator('[data-step="regions"]').click()
+    note = page.locator(".le-note").first
+    expect(note).to_have_value("Dřívější poznámka")
+    process = page.get_by_role("button", name="Výběr pro AI")
+    expect(process).to_be_disabled()
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/layout/pages/0/note") as saved:
+        note.fill("Nová poznámka")
+    assert saved.value.ok
+    expect(process).to_be_enabled()
+    process.click()
+    expect(page.get_by_role("dialog")).to_contain_text("Nová poznámka")
+    expect(page.get_by_role("button", name="Odeslat vybrané strany")).to_be_enabled()
+
+
+def test_new_round_arriving_during_order_edit_is_deferred(page):
+    stage = open_layout(page)
+    pending = []
+
+    def next_round(route):
+        data = route.fetch().json()
+        data["round"] += 1
+        data["state"] = "approved"
+        if not pending:
+            pending.append((route, data))
+        else:
+            route.fulfill(json=data)
+
+    def approved_project(route):
+        data = route.fetch().json()
+        for project in data["projects"]:
+            if project["name"] == "Rozvrzeni":
+                project["layout"] = "approved"
+        route.fulfill(json=data)
+
+    # The user starts ordering after the browser requested the new layout, before it arrives.
+    page.route("**/layout", next_round)
+    with page.expect_request("**/layout"):
+        page.route("**/api/projects", approved_project)
+    stage.press("o")
+    stage.locator(".le-canvas").first.click(position={"x": 620, "y": 185})
+    route, data = pending[0]
+    with page.expect_response("**/layout") as delivered:
+        route.fulfill(json=data)
+    delivered.value.finished()
+    with page.expect_response("**/api/projects"):
+        pass
+    expect(page.locator(".le-orderbar")).to_be_visible()
+    expect(page.locator(".le-orderbar")).to_contain_text("1 z 4")
+    page.keyboard.press("Escape")
+    expect(page.locator(".le-summary")).to_contain_text("kolo 2")

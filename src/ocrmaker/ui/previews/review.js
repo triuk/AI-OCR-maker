@@ -8,7 +8,7 @@
 // offered as a one-click suggestion for the markers that match it (propagation). The Poznámky tab lists
 // region notes, drawn on the scan or entered as percentages.
 (function () {
-  const {pageViewer, box, svg, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, svg, rasterBounds, orderClass, api, apiUrl, esc, plural, toast} = window.ocrmaker;
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
   // Which step's overlay each mode draws.
   const MODE_STEPS = {layout: "layout", order: "order", confidence: "ocr"};
@@ -66,6 +66,20 @@
     const drafts = new Map();
     const writing = new Set();
     const draftKey = (page, target) => `${page}/${target}`;
+    const hasPending = () => Boolean(drafts.size || writing.size || state.note?.dirty);
+    function bindDraft(input, page, target) {
+      const key = draftKey(page, target);
+      input.value = drafts.get(key)?.text ?? input.defaultValue;
+      input.oninput = () => {
+        const dirty = writing.has(key) || input.value !== input.defaultValue;
+        if (dirty) drafts.set(key, {page, target, text: input.value});
+        else drafts.delete(key);
+        if (state.tab === "text") {
+          for (const word of container.querySelectorAll(".rw.selected")) word.classList.toggle("draft", dirty);
+        }
+        showDraftCount();
+      };
+    }
     function showDraftCount() {
       const button = $(".review-drafts");
       button.hidden = !drafts.size;
@@ -76,7 +90,7 @@
         toast("Opravy se ještě ukládají. Počkejte na dokončení zápisu.");
         return false;
       }
-      return !drafts.size || confirm("V Ruční kontrole máte rozepsané opravy. Zahodit je a pokračovat?");
+      return !hasPending() || confirm("V Ruční kontrole máte rozepsané opravy nebo poznámky. Zahodit je a pokračovat?");
     }
 
     // Data -----------------------------------------------------------------------------------------
@@ -130,32 +144,51 @@
     // Number only articles, in the same order as the transcript and export.
     const articleNumbers = view => new Map(view.articles.filter(item => item.kind === "article")
       .map((item, index) => [item.id, index + 1]));
-    function orderBadge(root, page, bbox, number, cls) {
-      // Draw in raster coordinates to keep digits upright even on a rotated page.
-      const {width, height, to_raster: [a, b, c, d, e, f]} = page.raster;
-      const [x0, y0, x1, y1] = bbox;
-      const left = Math.min(a * x0, a * x1) + Math.min(c * y0, c * y1) + e;
-      const top = Math.min(b * x0, b * x1) + Math.min(d * y0, d * y1) + f;
-      const r = Math.max(width, height) / 70;
-      const x = Math.max(r, Math.min(width - r, left - r));
-      const y = Math.max(r, Math.min(height - r, top + (left < 2 * r ? -r : r)));
-      const badge = svg("g", {class: `order-badge ${cls}`, "pointer-events": "none"}, root);
-      svg("circle", {cx: x, cy: y, r}, badge);
-      svg("text", {x, y, "text-anchor": "middle", "dominant-baseline": "central",
-                   "font-size": number < 100 ? r * 1.15 : r * .8}, badge).textContent = number;
+    function drawOrder(layer, articles, numbers, page) {
+      const {width, height} = page.raster;
+      const r = Math.min(Math.max(width, height) / 70, width / 2, height / 2);
+      const offset = r * 1.25;  // leave space for the outlines of the block and the badge
+      const blocks = new Map(articles.flatMap(item => item.blocks.map(block => [block, rasterBounds(page, block.bbox)])));
+      const occupied = [...blocks.values()];
+      const placed = [];
+      // Try the margins of the first block, sliding along them if a nearby article
+      // already uses that space. On full-bleed scans prefer a readable number.
+      function position([left, top, right, bottom]) {
+        let fallback;
+        const middle = Math.min(top + r, (top + bottom) / 2);
+        for (let d = 0; d < Math.max(width, height); d += 2 * offset) {
+          for (const [cx, cy] of [[left - offset - d, middle], [left + r + d, top - offset],
+                                 [right + offset + d, middle], [left + r + d, bottom + offset]]) {
+            const x = Math.max(r, Math.min(width - r, cx));
+            const y = Math.max(r, Math.min(height - r, cy));
+            if (placed.some(([px, py]) => Math.hypot(x - px, y - py) < 2 * r)) continue;
+            fallback ??= [x, y];
+            if (!occupied.some(([x0, y0, x1, y1]) =>
+              x + r > x0 && x - r < x1 && y + r > y0 && y - r < y1)) return [x, y];
+          }
+          if (fallback && d >= 4 * r) break;
+        }
+        return fallback || [r, r];
+      }
+      for (const item of articles) {
+        const number = numbers.get(item.id) ?? item.number;
+        const cls = orderClass(item, number);
+        for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`}, layer);
+        if (item.kind !== "article" || !item.blocks.length) continue;
+        const [x, y] = position(blocks.get(item.blocks[0]));
+        placed.push([x, y]);
+        const badge = svg("g", {class: `order-badge ${cls}`, "pointer-events": "none"}, layer.parentNode);
+        svg("circle", {cx: x, cy: y, r}, badge);
+        svg("text", {x, y, "text-anchor": "middle", "dominant-baseline": "central",
+                     "font-size": number < 100 ? r * 1.15 : r * .8}, badge).textContent = number;
+      }
     }
     function drawMode(layer, overlay, view, page) {
       if (!overlay) return;
       if (mode === "layout") {
         for (const block of overlay.blocks || []) box(block.bbox, {class: `layout-block layout-${block.kind}`}, layer);
       } else if (mode === "order") {
-        const numbers = articleNumbers(view);
-        for (const item of overlay.articles || []) {
-          const number = numbers.get(item.id) ?? item.number;
-          const cls = item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
-          for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`}, layer);
-          if (item.kind === "article" && item.blocks.length) orderBadge(layer.parentNode, page, item.blocks[0].bbox, number, cls);
-        }
+        drawOrder(layer, overlay.articles || [], articleNumbers(view), page);
       } else {
         for (const word of overlay.words || []) {
           // An AI-read word has no confidence (null): it gets no band.
@@ -239,15 +272,15 @@
       if (word && start) { start.tabIndex = -1; word.tabIndex = 0; }
       (word || start || $('[data-tab="text"]')).focus();
     }
-    async function commitWord(selected, apply) {
+    async function commitWord(selected, apply, complete = () => closeWord(selected)) {
       if (!selected) return;
       const key = draftKey(selected.page, selected.target), draft = drafts.get(key);
       if (writing.has(key)) return toast("Předchozí oprava tohoto slova se ještě ukládá.");
       writing.add(key);
       try {
-        await apply();
+        const result = await apply();
         // The user may already be typing a second correction for the same word.
-        if (drafts.get(key) === draft) await closeWord(selected);
+        if (drafts.get(key) === draft) await complete(result);
       } catch (error) { toast(error.message); }
       finally { writing.delete(key); }
     }
@@ -300,10 +333,11 @@
       if (state.viewer) state.viewer.redraw();
     }
 
-    function focusEditor(input) {
+    function focusEditor(input, previous) {
       if (document.activeElement?.matches("[data-tab]")) return;
       input.focus({preventScroll: true});
-      if (input.matches("input")) input.select();
+      if (previous) input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+      else if (input.matches("input")) input.select();
       if (window.matchMedia("(max-width: 1100px), (max-height: 650px)").matches) {
         (input.closest(".word-editor") || input).scrollIntoView({block: "nearest"});
       }
@@ -372,29 +406,33 @@
           </div>
         </div>`;
       const input = panel.querySelector(".queue-input");
-      async function saveAndNext() {
+      bindDraft(input, item.page, item.id);
+      function commitQueue(apply, advance) {
+        return commitWord({page: item.page, target: item.id}, apply, async answer => {
+          drafts.delete(draftKey(item.page, item.id));
+          showDraftCount();
+          // A delayed response must not advance a different item or steal focus from another tab.
+          if (state.tab !== "queue" || current()?.id !== item.id || current().page !== item.page) return;
+          if (answer?.suggestions?.length) {
+            const offered = answer.suggestions.length;
+            toast(`Text „${input.value.trim()}“ je nabídnut i u ${offered} ${plural(offered, "další značky", "dalších značek", "dalších značek")}; přijmete ho jedním klepnutím.`);
+          }
+          if (advance) {
+            const next = state.queue.items.findIndex((entry, index) => index > state.position && !entry.correction);
+            if (next >= 0) state.position = next;
+            else if (state.position < state.queue.items.length - 1) state.position += 1;
+            else toast(state.queue.counts.remaining ? "Konec fronty; některé značky ještě zbývají." : "Všechny značky jsou opravené.");
+          }
+          await goTo(state.position);
+        });
+      }
+      function saveAndNext() {
         const text = input.value.trim();
         if (!text) return toast("Zadejte správný text, nebo pokračujte na další místo.");
-        let answer;
-        try {
-          answer = await save(item.page, item.id, text, "queue");
-        } catch (error) { return toast(error.message); }
-        const offered = (answer.suggestions || []).length;
-        if (offered) toast(`Text „${text}“ je nabídnut i u ${offered} ${plural(offered, "další značky", "dalších značek", "dalších značek")}; přijmete ho jedním klepnutím.`);
-        await advance();
+        return commitQueue(() => save(item.page, item.id, text, "queue"), true);
       }
-      async function accept() {
-        try {
-          await change(item.page, "/review/suggestions", "POST", {page: item.page, word: item.id});
-        } catch (error) { return toast(error.message); }
-        await advance();
-      }
-      async function advance() {
-        const next = state.queue.items.findIndex((entry, index) => index > state.position && !entry.correction);
-        if (next >= 0) state.position = next;
-        else if (state.position < state.queue.items.length - 1) state.position += 1;
-        else toast(state.queue.counts.remaining ? "Konec fronty; některé značky ještě zbývají." : "Všechny značky jsou opravené.");
-        await goTo(state.position);
+      function accept() {
+        return commitQueue(() => change(item.page, "/review/suggestions", "POST", {page: item.page, word: item.id}), true);
       }
       input.addEventListener("keydown", event => {
         if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); saveAndNext(); }
@@ -406,11 +444,9 @@
       panel.querySelectorAll("[data-step]").forEach(button => button.onclick = () => goTo(state.position + Number(button.dataset.step)));
       panel.querySelectorAll("[data-item]").forEach(button => button.onclick = () => goTo(Number(button.dataset.item)));
       const use = panel.querySelector('[data-use="candidate"]');
-      if (use) use.onclick = () => { input.value = item.candidate; input.focus({preventScroll: true}); };
+      if (use) use.onclick = () => { input.value = item.candidate; input.oninput(); input.focus({preventScroll: true}); };
       const undo = panel.querySelector("[data-revert]");
-      if (undo) undo.onclick = async () => {
-        try { await revert(item.page, correction); await goTo(state.position); } catch (error) { toast(error.message); }
-      };
+      if (undo) undo.onclick = () => commitQueue(() => revert(item.page, correction), false);
       focusEditor(input);
     }
     async function goTo(position) {
@@ -423,6 +459,7 @@
 
     function renderText(view) {
       const panel = $('[data-panel="text"]');
+      const previous = panel.querySelector(".word-input:focus");
       const selected = state.selected && state.selected.page === view.index ? state.selected : null;
       const words = pageWords(view);
       const group = selected ? words.filter(word => word.target === selected.target) : [];
@@ -492,22 +529,14 @@
       };
       if (!selected) return;
       const input = panel.querySelector(".word-input");
-      const key = draftKey(view.index, selected.target);
-      input.value = drafts.get(key)?.text ?? input.defaultValue;
-      input.oninput = () => {
-        const dirty = writing.has(key) || input.value !== input.defaultValue;
-        if (dirty) drafts.set(key, {page: view.index, target: selected.target, text: input.value});
-        else drafts.delete(key);
-        for (const word of panel.querySelectorAll(".rw.selected")) word.classList.toggle("draft", dirty);
-        showDraftCount();
-      };
+      bindDraft(input, view.index, selected.target);
       const store = () => commitWord(selected, () => save(view.index, selected.target, input.value, "word"));
       bindEditor(panel, input, store, () => closeWord(selected));
       const erase = panel.querySelector("[data-delete]");
       if (erase) erase.onclick = () => remove(view.index, selected.target);
       const undo = panel.querySelector("[data-revert]");
       if (undo) undo.onclick = () => commitWord(selected, () => revert(view.index, correction));
-      focusEditor(input);
+      focusEditor(input, previous);
     }
     async function openWord(page, target, offset = 0) {
       const selected = state.selected = {page, target, offset, centre: state.viewer.page()};
@@ -521,6 +550,7 @@
     // Both drawing and entering bounds open a draft. Only saving the note changes the correction layer.
     function renderNotes(view) {
       const panel = $('[data-panel="notes"]');
+      const previous = panel.querySelector(".note-input:focus");
       const editing = state.note && state.note.page === view.index ? state.note : null;
       const editor = editing ? `<div class="word-editor">
           <div class="facts">${editing.id ? "Úprava poznámky" : "Nová poznámka k vyznačené oblasti"} · strana ${view.index + 1}</div>
@@ -541,33 +571,42 @@
       panel.querySelector("[data-area]").onclick = () => state.viewer.editRegion(view.index, editing?.bbox, bbox => {
         state.sketching = false;
         renderLegend();
-        openNote({page: view.index, text: "", ...editing, bbox});
+        openNote({page: view.index, text: "", ...editing, bbox}, true);
       });
       if (!editing) return;
       const input = panel.querySelector(".note-input");
-      input.oninput = () => { editing.text = input.value; };
+      input.oninput = () => { editing.text = input.value; editing.dirty = true; };
       async function close(id) {
         if (!await closeEditor(editing, "notes")) return;
         const button = id && panel.querySelector(`[data-note="${CSS.escape(id)}"]`);
         (button || panel.querySelector("[data-area]"))?.focus();
       }
-      async function store() {
+      async function commitNote(apply) {
+        if (writing.has("note")) return;
+        writing.add("note");
+        panel.inert = true;
         try {
-          const body = {bbox: editing.bbox, text: input.value};
-          const {note} = editing.id
-            ? await change(view.index, `/review/notes/${encodeURIComponent(editing.id)}`, "PUT", body)
-            : await change(view.index, "/review/notes", "POST", {...body, page: view.index});
-          await close(note.id);
+          const result = await apply();
+          panel.inert = false;
+          await close(result?.note.id);
         } catch (error) { toast(error.message); }
+        finally { panel.inert = false; writing.delete("note"); }
+      }
+      function store() {
+        const body = {bbox: editing.bbox, text: input.value};
+        return commitNote(() => editing.id
+          ? change(view.index, `/review/notes/${encodeURIComponent(editing.id)}`, "PUT", body)
+          : change(view.index, "/review/notes", "POST", {...body, page: view.index}));
       }
       bindEditor(panel, input, store, () => close(editing.id));
       const remove = panel.querySelector("[data-delete]");
-      if (remove) remove.onclick = async () => {
-        try { await revert(view.index, editing); await close(); } catch (error) { toast(error.message); }
-      };
-      focusEditor(input);
+      if (remove) remove.onclick = () => commitNote(() => revert(view.index, editing));
+      focusEditor(input, previous);
     }
-    async function openNote(note) {
+    async function openNote(note, adjusted = false) {
+      if (writing.has("note")) return toast("Poznámka se ještě ukládá.");
+      if (!adjusted && state.note?.dirty && !confirm("Zahodit rozepsanou poznámku a otevřít jinou oblast?")) return;
+      note.dirty = adjusted || !note.id;
       note.centre = state.viewer.page();
       state.note = note;
       const view = await pageView(note.page);
@@ -621,10 +660,10 @@
                                     {draw, load, active, select, region, sketching: () => state.sketching});
     if (!state.viewer || !container.isConnected) return;
     const warnOnClose = event => {
-      if (drafts.size || writing.size) { event.preventDefault(); event.returnValue = true; }
+      if (hasPending()) { event.preventDefault(); event.returnValue = true; }
     };
     window.addEventListener("beforeunload", warnOnClose);
-    window.ocrmaker.livePreview({beforeLeave, update() {}, dispose() {
+    window.ocrmaker.livePreview({beforeLeave, hasPending, update() {}, dispose() {
       window.removeEventListener("beforeunload", warnOnClose);
     }});
     showTab(state.queue.items.length ? "queue" : "text");
