@@ -297,8 +297,7 @@ def test_a_rerun_invalidates_the_step_and_every_later_step_and_runs_them_again(m
     assert states(rerun)["review"] == "pending"
 
 
-def test_a_rerun_that_would_discard_manual_corrections_needs_their_count_confirmed(make_workflow, library,
-                                                                                    source_pdf):
+def test_a_rerun_needs_consent_to_discard_the_current_corrections(make_workflow, library, source_pdf):
     workflow = make_workflow(RecordingStep("import"), RecordingStep("review"))
     project = workflow.create(source_pdf)
     workflow.run(project["id"])
@@ -310,7 +309,8 @@ def test_a_rerun_that_would_discard_manual_corrections_needs_their_count_confirm
         workflow.rerun(project["id"], "import")
     assert refused.value.corrections == 2
 
-    workflow.rerun(project["id"], "import", discard_corrections=2)
+    workflow.rerun(project["id"], "import", discard_corrections=2,
+                   corrections_revision=refused.value.corrections_revision)
     assert workflow.rerun_impact(project["id"], "import")["corrections"] == 0
 
 

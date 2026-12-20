@@ -180,12 +180,18 @@ def test_a_rerun_reports_the_manual_corrections_it_would_discard_and_needs_confi
     ProjectStore(library).write_corrections(project["id"], [{"word": "p1-w3", "text": "Rychvald"}])
     rerun = f"/api/projects/{project['id']}/steps/import/rerun"
 
-    assert client.get(rerun).json()["corrections"] == 1
+    impact = client.get(rerun).json()
+    assert impact["corrections"] == 1
     refused = client.post(rerun, json={})
     assert refused.status_code == 409
-    assert refused.json() == {"detail": "Opakování kroku zahodí 1 ruční opravu.", "corrections": 1}
+    assert refused.json() == {"detail": "Opakování kroku zahodí 1 ruční opravu.", "corrections": 1,
+                              "corrections_revision": impact["corrections_revision"]}
 
-    assert client.post(rerun, json={"discard_corrections": 1}).status_code == 202
+    ProjectStore(library).write_corrections(project["id"], [{"word": "p1-w3", "text": "Rychvaldu"}])
+    stale = client.post(rerun, json={"discard_corrections": 1, "corrections_revision": impact["corrections_revision"]})
+    assert stale.status_code == 409 and stale.json()["corrections"] == 1
+    current = stale.json()["corrections_revision"]
+    assert client.post(rerun, json={"discard_corrections": 1, "corrections_revision": current}).status_code == 202
     workflow.wait(project["id"], timeout=5)
     assert imported.calls == 2
     assert client.get(rerun).json()["corrections"] == 0
@@ -332,14 +338,16 @@ def test_a_rerun_confirmed_through_the_api_discards_corrections_of_every_kind_an
         {"id": "c3", "kind": "article_order", "page": None, "articles": ["a2", "a1"]}])
     rerun = f"/api/projects/{pid}/steps/ocr/rerun"
 
-    assert client.get(rerun).json() == {"corrections": 3, "steps": [
-        "ocr", "layout", "order", "problems", "reconstruct", "lookup", "review", "export"]}
-    refused = client.post(rerun, json={"discard_corrections": 2})
+    impact = client.get(rerun).json()
+    assert impact["corrections"] == 3 and impact["steps"] == [
+        "ocr", "layout", "order", "problems", "reconstruct", "lookup", "review", "export"]
+    revision = impact["corrections_revision"]
+    refused = client.post(rerun, json={"discard_corrections": 2, "corrections_revision": revision})
     assert (refused.status_code, refused.json()) == (409, {"detail": "Opakování kroku zahodí 3 ruční opravy.",
-                                                           "corrections": 3})
+                                                           "corrections": 3, "corrections_revision": revision})
     assert len(client.get(f"/api/projects/{pid}/corrections").json()["corrections"]) == 3
 
-    assert client.post(rerun, json={"discard_corrections": 3}).status_code == 202
+    assert client.post(rerun, json={"discard_corrections": 3, "corrections_revision": revision}).status_code == 202
     workflow.wait(pid, timeout=5)
     after = {s["id"]: s for s in client.get(f"/api/projects/{pid}").json()["steps"]}
     assert client.get(f"/api/projects/{pid}/corrections").json() == {"corrections": []}

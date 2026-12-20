@@ -73,16 +73,17 @@ def test_rerunning_an_earlier_step_discards_manual_corrections_of_every_kind_onc
     workflow, pid, _ = three_steps(make_workflow, source_pdf, RecordingStep("review"))
     ProjectStore(library).write_corrections(pid, CORRECTIONS)
 
-    assert workflow.rerun_impact(pid, "layout") == {"corrections": 3, "steps": [
-        "layout", "order", "problems", "reconstruct", "lookup", "review", "export"]}
-    workflow.rerun(pid, "layout", discard_corrections=3)
+    impact = workflow.rerun_impact(pid, "layout")
+    assert impact["corrections"] == 3 and impact["steps"] == [
+        "layout", "order", "problems", "reconstruct", "lookup", "review", "export"]
+    workflow.rerun(pid, "layout", discard_corrections=3, corrections_revision=impact["corrections_revision"])
 
     assert workflow.corrections(pid) == []
     assert workflow.rerun_impact(pid, "layout")["corrections"] == 0
     assert run_of(workflow, pid, "layout") == 2
 
 
-@pytest.mark.parametrize("confirmed", [None, 2, 4])
+@pytest.mark.parametrize("confirmed", [None, 2, 3, 4])
 def test_a_rerun_without_the_right_confirmation_changes_nothing(make_workflow, library, source_pdf, confirmed):
     workflow, pid, _ = three_steps(make_workflow, source_pdf, RecordingStep("review"))
     ProjectStore(library).write_corrections(pid, CORRECTIONS)
@@ -124,7 +125,7 @@ def test_a_rerun_is_refused_while_the_project_runs(make_workflow, source_pdf):
 
 
 def test_a_busy_project_refuses_a_rerun_before_asking_to_confirm_discarding(make_workflow, library, source_pdf):
-    # The count is checked under the run lock, so a confirmation never covers corrections it was not shown.
+    # The saved work is checked under the run lock, so a confirmation never covers corrections it was not shown.
     blocking = BlockingStep("ocr")
     workflow = make_workflow(RecordingStep("import"), blocking)
     project = workflow.create(source_pdf)

@@ -347,7 +347,7 @@
     let viewport, clean = false;
     let sel = null, hover = null, space = false, ptr = null, orderMode = null, flash = null;
     let undoStack = [], redoStack = [], problemCursor = null, arrows = true, panel = null, toastTimer = 0;
-    let readOnly = !!project.running || !!srv.running, reloadAfterRun = readOnly, approvalAccepted = false;
+    let readOnly = !!project.running || !!srv.running, reloadAfterRun = readOnly, approvalConsent = null;
     let savedRevision = 0;
     let reloading = false, disposed = false;
     const pendingParts = new Map(), noteDirty = new Set(), timers = {}, noteTimers = {};
@@ -389,22 +389,23 @@
     }
     function allowEdit() {
       if (readOnly) { hint("Probíhá zpracování, rozvržení je teď jen ke čtení."); return false; }
-      if (srv.state !== "approved" || approvalAccepted) return true;
+      if (srv.state !== "approved" || approvalConsent) return true;
       if (!confirm(discardMessage(srv.discards))) return false;
-      approvalAccepted = true;
+      approvalConsent = {discard_corrections: srv.discards, corrections_revision: srv.corrections_revision};
       return true;
     }
-    // PUT that sends the number of manual corrections it discards after approval; the server answers 409 with the
-    // current number when it changed (another tab), then the person is asked again.
+    // Send only the revision the person accepted, even if a refresh or another tab changed the count.
     async function put(path, body) {
-      if (srv.state === "approved") body.discard_corrections = srv.discards;
-      try {
-        return await api(`${base}${path}`, "PUT", body);
-      } catch (e) {
-        if (e.status !== 409 || !e.data || typeof e.data.corrections !== "number") throw e;
-        if (!confirm(discardMessage(e.data.corrections))) throw CANCELLED;
-        srv.discards = body.discard_corrections = e.data.corrections;
-        return api(`${base}${path}`, "PUT", body);
+      for (;;) {
+        try {
+          return await api(`${base}${path}`, "PUT", {...body, ...approvalConsent});
+        } catch (e) {
+          if (e.status !== 409 || typeof e.data?.corrections !== "number") throw e;
+          const {corrections, corrections_revision} = e.data;
+          Object.assign(srv, {state: "approved", discards: corrections, corrections_revision});
+          if (!confirm("Mezitím se změnily ruční opravy. " + discardMessage(corrections))) throw CANCELLED;
+          approvalConsent = {discard_corrections: corrections, corrections_revision};
+        }
       }
     }
     function applyMeta(i, view) {
@@ -414,9 +415,10 @@
     // The server took an edit of page i: its answer is the page's view; the approval, if any, is withdrawn.
     function savedView(i, view) {
       savedRevision++;
+      approvalConsent = null;
       applyMeta(i, view);
       if (srv.state === "approved") {
-        srv.state = "waiting"; srv.discards = 0; approvalAccepted = false;
+        srv.state = "waiting"; srv.discards = 0; srv.corrections_revision = null;
         hint("Úprava zrušila schválení rozvržení.");
         window.ocrmaker.refresh();
       }
@@ -499,7 +501,7 @@
           savedView(i, view);
         } catch (e) {
           if (!current() && e !== CANCELLED) continue;
-          approvalAccepted = false;
+          approvalConsent = null;
           failures.set(i, {field, message: e === CANCELLED ? "Potvrzení bylo zrušeno." : e.message});
           if (!disposed) { closePanels(); updateHead(i); updateTop(); }
           break;
@@ -989,7 +991,7 @@
       S = srv.pages.map(p => fromServer(p.parts, p.note || ""));
       proposalSig = srv.pages.map(p => signature(fromServer(p.proposal, "", true)));
       sel = null; hover = null; flash = null; ptr = null; undoStack = []; redoStack = []; problemCursor = null;
-      approvalAccepted = false;
+      approvalConsent = null;
       closePanels();
       buildPages();
       const views = srv.pages.map((p, i) => ({
@@ -1348,7 +1350,8 @@
           load(data);
           reloadAfterRun = false;
         } else {
-          Object.assign(srv, {state: data.state, discards: data.discards, kept: data.kept, running: data.running});
+          Object.assign(srv, {state: data.state, discards: data.discards, corrections_revision: data.corrections_revision,
+                              kept: data.kept, running: data.running});
           data.pages.forEach((p, i) => applyMeta(i, p));
           info.forEach((_, i) => renderNotices(i));
           updateTop();

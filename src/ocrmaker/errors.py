@@ -9,10 +9,12 @@ class Conflict(RuntimeError):
 class ConfirmationRequired(Conflict):
     """The person has not confirmed the current manual work an operation would discard."""
 
-    def __init__(self, message: str, corrections: int, layout: dict | None = None):
+    def __init__(self, message: str, corrections: int, layout: dict | None = None,
+                 corrections_revision: str | None = None):
         super().__init__(message)
         self.corrections = corrections
         self.layout = layout
+        self.corrections_revision = corrections_revision
 
 
 class StepError(RuntimeError):

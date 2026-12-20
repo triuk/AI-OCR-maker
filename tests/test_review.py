@@ -5,6 +5,7 @@ import pymupdf
 import pytest
 
 from fakes import answer_spots
+from ocrmaker.errors import ConfirmationRequired
 from ocrmaker.steps import implementations
 from ocrmaker.store import ProjectStore
 from ocrmaker.workflow import Workflow
@@ -164,6 +165,37 @@ def test_export_with_remaining_markers_succeeds_and_the_report_lists_markers_and
     summary = workflow.report_summary(project["id"])
     assert "## Manual review" in summary
     assert "'[NEČITELNÉ]' -> 'čtvrtek'" in summary and "candidate 'kronikářem'" in summary
+
+
+@pytest.mark.parametrize("operation", ["rerun", "reopen"])
+def test_discarding_a_changed_region_note_requires_fresh_consent(reviewed, operation):
+    workflow, project = reviewed
+    pid = project["id"]
+    note = workflow.add_note(pid, 0, [40, 60, 200, 120], "Ověřit jméno.")
+    workflow.export(pid)
+    before = step_runs(workflow, project)
+    outputs = exported_text(workflow, project)
+    impact = workflow.rerun_impact(pid, "problems") if operation == "rerun" else workflow.layout(pid)
+    changed = workflow.edit_note(pid, note["id"], "Jméno je správně.")
+
+    def discard(revision):
+        if operation == "rerun":
+            workflow.rerun(pid, "problems", discard_corrections=1, corrections_revision=revision)
+        else:
+            workflow.layout_note(pid, 0, "Chybí nadpis.", discard_corrections=1, corrections_revision=revision)
+
+    with pytest.raises(ConfirmationRequired) as refused:
+        discard(impact["corrections_revision"])
+
+    assert refused.value.corrections == 1
+    assert workflow.corrections(pid) == [changed]
+    assert workflow.layout(pid)["state"] == "approved"
+    assert step_runs(workflow, project) == before
+    assert exported_text(workflow, project) == outputs
+
+    discard(refused.value.corrections_revision)
+    assert workflow.corrections(pid) == []
+    assert workflow.result(pid, "export") is None
 
 
 def test_correcting_a_word_again_replaces_its_correction_and_restoring_the_text_removes_it(reviewed):

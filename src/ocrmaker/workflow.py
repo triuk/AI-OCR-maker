@@ -6,6 +6,8 @@ return when the work is done; `start` does the same work in a background thread 
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import sys
 import threading
@@ -69,6 +71,22 @@ def _pending_step() -> dict:
 
 def _plural(count: int, one: str, few: str, many: str) -> str:
     return one if count == 1 else few if 2 <= count <= 4 else many
+
+
+def _confirm_discard(action: str, impact: dict, discard_corrections: int | None, corrections_revision: str | None,
+                     discard_layout: dict | None = None) -> None:
+    """Compare the work at risk under the run lock. Counts alone miss replacements in another tab."""
+    count, revision, layout = impact["corrections"], impact.get("corrections_revision"), impact.get("layout")
+    corrections_match = not count or (discard_corrections == count and corrections_revision == revision)
+    if corrections_match and (not layout or discard_layout == layout):
+        return
+
+    losses = []
+    if count:
+        losses.append(f"{count} {_plural(count, 'ruční opravu', 'ruční opravy', 'ručních oprav')}")
+    if layout:
+        losses.append("ruční úpravy rozvržení včetně poznámek")
+    raise ConfirmationRequired(action + " zahodí " + " a ".join(losses) + ".", count, layout, revision)
 
 
 class Workflow:
@@ -144,16 +162,16 @@ class Workflow:
         return self._operate(project_id, lambda: self._plan_export(project_id), operation="export")
 
     def rerun(self, project_id: str, step_id: str, *, discard_corrections: int | None = None,
-              discard_layout: dict | None = None, fresh: bool = False) -> dict:
+              corrections_revision: str | None = None, discard_layout: dict | None = None, fresh: bool = False) -> dict:
         """Invalidate a step and every later step, then run again from it.
 
-        Pass the manual correction count and layout impact from rerun_impact as discard_corrections and
-        discard_layout when the rerun discards them. Otherwise ConfirmationRequired is raised and nothing
+        Pass the correction count, revision and layout impact from rerun_impact as discard_corrections,
+        corrections_revision and discard_layout when affected. Otherwise ConfirmationRequired is raised and nothing
         changes. A forced fresh rerun (`Step.fresh_rerun`) also empties the step's cache, so it takes nothing
         over from earlier runs.
         """
         return self._operate(project_id, lambda: self._plan_rerun(project_id, step_id, discard_corrections,
-                                                                  discard_layout, fresh),
+                                                                  corrections_revision, discard_layout, fresh),
                              operation="rerun")
 
     def remove_text_layer(self, project_id: str) -> dict:
@@ -177,7 +195,7 @@ class Workflow:
                              operation="layout_approval")
 
     def start(self, project_id: str, operation: str = "run", **options) -> dict:
-        """Start run, export, rerun (with step_id, discard_corrections, discard_layout, fresh), remove_text_layer,
+        """Start run, export, rerun (see rerun for options), remove_text_layer,
         layout_round or layout_approval in the background.
 
         Refusals (a run in progress, a needed confirmation, nothing to run) are raised here, synchronously.
@@ -223,13 +241,20 @@ class Workflow:
         with self._active_lock:
             return project_id in self._active
 
+    def _correction_impact(self, project_id: str) -> dict:
+        corrections = self.store.corrections(project_id)
+        if not corrections:
+            return {"corrections": 0}
+        revision = hashlib.sha256(json.dumps(corrections, sort_keys=True).encode()).hexdigest()
+        return {"corrections": len(corrections), "corrections_revision": revision}
+
     def rerun_impact(self, project_id: str, step_id: str) -> dict:
         """Steps to invalidate, manual corrections lost and, if affected, layout edits (pages include note-only)."""
         index = self._step_index(step_id)
         self.store.get(project_id)
-        corrections = len(self.store.corrections(project_id)) if index < FIRST_MANUAL else 0
+        impact = self._correction_impact(project_id) if index < FIRST_MANUAL else {"corrections": 0}
         steps = list(STEP_IDS[index:])
-        impact: dict = {"corrections": corrections, "steps": steps}
+        impact["steps"] = steps
         if REGIONS_STEP in steps:
             edits = self.store.layout_edits(project_id)
             if edits["pages"]:
@@ -413,45 +438,48 @@ class Workflow:
     def layout(self, project_id: str) -> dict:
         """The layout editor's view of every page's layout regions:
         {"state": the project's "layout", "round", "running", "process": [indices of the pages the next round
-         sends], "discards": manual corrections an edit would discard (after approval), "kept": [pages the last
-         round could not redo, with the reason], "pages": [{"index", "width", "height" (source page coordinates),
-         "round", "source", "reason", "parts" (as the person sees them), "proposal" (the AI's), "edited", "note",
+         sends], "discards": number of corrections an edit would discard after approval, "corrections_revision":
+         their revision, "kept": [pages the last round could not redo, with the reason],
+         "pages": [{"index", "width", "height" (source page coordinates), "round", "source", "reason",
+         "parts" (as the person sees them), "proposal" (the AI's), "edited", "note",
          "sent_note" (the note of the page's round), "process", "spots" (uncovered ink, grid units)}]}.
         ValueError (Czech) while the project has no layout regions."""
         project = self.store.get(project_id)
         data = self._layout_data(project_id)
         edits = self.store.layout_edits(project_id)
-        waiting = project.get("layout") == WAITING
+        impact = {"corrections": 0} if project.get("layout") == WAITING else self._correction_impact(project_id)
         return {"state": project.get("layout"), "round": data.get("round", 1), "running": self.running(project_id),
                 "process": layout_review.to_process(edits, data["pages"]),
-                "discards": 0 if waiting else len(self.store.corrections(project_id)),
+                "discards": impact["corrections"], "corrections_revision": impact.get("corrections_revision"),
                 "kept": data.get("kept", []),
                 "pages": [layout_review.page_view(entry, layout_review.current(edits, entry), page)
                           for entry, page in zip(data["pages"], self._prepared_pages(project_id))]}
 
-    def edit_layout(self, project_id: str, page: int, parts: list, *, discard_corrections: int | None = None) -> dict:
+    def edit_layout(self, project_id: str, page: int, parts: list, *, discard_corrections: int | None = None,
+                    corrections_revision: str | None = None) -> dict:
         """Save one page's layout as the person left it (the parts of ocrmaker.layout_review) at once, without
         running a step; returns the page's view. After approval it withdraws the approval and makes the steps after
-        Layout stale, discarding the manual corrections (ADR 0004): their count must be passed as
-        discard_corrections, otherwise ConfirmationRequired is raised and nothing changes."""
+        Layout stale, discarding the manual corrections (ADR 0004). Pass discards and corrections_revision from
+        layout as discard_corrections and corrections_revision or ConfirmationRequired leaves them intact."""
         parts = layout_review.validated(parts)
-        return self._change_layout(project_id, page, discard_corrections,
+        return self._change_layout(project_id, page, discard_corrections, corrections_revision,
                                    lambda edits, entry: layout_review.put_parts(edits, entry, parts))
 
-    def layout_note(self, project_id: str, page: int, text: str, *, discard_corrections: int | None = None) -> dict:
+    def layout_note(self, project_id: str, page: int, text: str, *, discard_corrections: int | None = None,
+                    corrections_revision: str | None = None) -> dict:
         """Save one page's layout note, sent with the page in the next layout round; as edit_layout otherwise."""
         text = layout_review.validated_note(text)
-        return self._change_layout(project_id, page, discard_corrections,
+        return self._change_layout(project_id, page, discard_corrections, corrections_revision,
                                    lambda edits, entry: layout_review.put_note(edits, entry, text))
 
     def _change_layout(self, project_id: str, page: int, discard_corrections: int | None,
-                       change: Callable[[dict, dict], Any]) -> dict:
+                       corrections_revision: str | None, change: Callable[[dict, dict], Any]) -> dict:
         lock = self._lock(project_id)
         try:
             data = self._layout_data(project_id)
             if not 0 <= page < len(data["pages"]):
                 raise KeyError("Stránka neexistuje.")
-            self._withdraw_approval(project_id, discard_corrections)
+            self._withdraw_approval(project_id, discard_corrections, corrections_revision)
             edits = self.store.layout_edits(project_id)
             entry = data["pages"][page]
             change(edits, entry)
@@ -461,17 +489,15 @@ class Workflow:
         finally:
             lock.release()
 
-    def _withdraw_approval(self, project_id: str, discard_corrections: int | None) -> None:
+    def _withdraw_approval(self, project_id: str, discard_corrections: int | None,
+                           corrections_revision: str | None) -> None:
         """An edit after approval: the layout waits for the person again and every step after it starts anew.
         A project laid out before layout rounds existed (no "layout") went on without approval: the same holds."""
         if self.store.get(project_id).get("layout") == WAITING:
             return
-        corrections = len(self.store.corrections(project_id))
-        if corrections and discard_corrections != corrections:
-            raise ConfirmationRequired(
-                f"Úprava rozvržení po schválení zahodí {corrections} "
-                f"{_plural(corrections, 'ruční opravu', 'ruční opravy', 'ručních oprav')}.", corrections)
-        self.store.log_intervention(project_id, interventions.layout_reopened(corrections))
+        impact = self._correction_impact(project_id)
+        _confirm_discard("Úprava rozvržení po schválení", impact, discard_corrections, corrections_revision)
+        self.store.log_intervention(project_id, interventions.layout_reopened(impact["corrections"]))
         self.store.write_corrections(project_id, [])
         self._invalidate(project_id, AFTER_LAYOUT)
         self.store.mutate(project_id, lambda project: project.update(layout=WAITING))
@@ -554,25 +580,18 @@ class Workflow:
         return lambda run_id, stop: self._run_sequence(project_id, run_id, stop, STEPS[FIRST_MANUAL:])
 
     def _plan_rerun(self, project_id: str, step_id: str, discard_corrections: int | None = None,
-                    discard_layout: dict | None = None, fresh: bool = False, *,
+                    corrections_revision: str | None = None, discard_layout: dict | None = None, fresh: bool = False, *,
                     intervention: bool = True) -> Callable[[str, threading.Event], None]:
         """intervention: the person asked for the rerun (logged); False when it is part of another operation."""
         index = self._step_index(step_id)
         impact = self.rerun_impact(project_id, step_id)
-        corrections, layout = impact["corrections"], impact.get("layout")
-        if (corrections and discard_corrections != corrections) or (layout and discard_layout != layout):
-            losses = []
-            if corrections:
-                losses.append(f"{corrections} {_plural(corrections, 'ruční opravu', 'ruční opravy', 'ručních oprav')}")
-            if layout:
-                losses.append("ruční úpravy rozvržení včetně poznámek")
-            raise ConfirmationRequired("Opakování kroku zahodí " + " a ".join(losses) + ".", corrections, layout)
+        _confirm_discard("Opakování kroku", impact, discard_corrections, corrections_revision, discard_layout)
         if not self.steps:
             raise ValueError("Pracovní postup zatím neobsahuje žádný proveditelný krok.")
 
         def work(run_id, stop):
             if intervention:
-                self.store.log_intervention(project_id, interventions.rerun(step_id, fresh, corrections))
+                self.store.log_intervention(project_id, interventions.rerun(step_id, fresh, impact["corrections"]))
             if index < FIRST_MANUAL:
                 self.store.write_corrections(project_id, [])
             self._invalidate(project_id, STEP_IDS[index:])
@@ -640,7 +659,7 @@ class Workflow:
 
     def _operate(self, project_id: str, plan: Callable[[], Callable[[str, threading.Event], None]], *,
                  background: bool = False, operation: str = "run") -> dict:
-        """Take the run lock, then plan under it, so its checks (the discard count) see what the work will find."""
+        """Take the run lock, then plan under it, so its checks (including discard consent) see what the work will find."""
         lock = self._lock(project_id)
         try:
             work = plan()

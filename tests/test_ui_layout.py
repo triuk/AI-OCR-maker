@@ -213,10 +213,37 @@ def test_navigation_during_order_edit_keeps_the_uncommitted_selection(page):
     expect(page.locator(".viewer-stage")).to_be_visible()
 
 
+def test_rerun_checks_the_new_revision_after_a_same_count_conflict(page):
+    open_layout(page)
+    attempts = []
+
+    def impact(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"corrections": 1, "corrections_revision": "a"})
+        else:
+            attempts.append(route.request.post_data_json)
+            if len(attempts) == 1:
+                route.fulfill(status=409, json={"corrections": 1, "corrections_revision": "b"})
+            else:
+                route.fulfill(status=202, json={})
+
+    page.route("**/steps/regions/rerun", impact)
+    page.locator("#rerunStep").click()
+    warning = page.locator("#rerunConfirm")
+    expect(warning).to_contain_text("1 ruční opravu")
+    warning.locator("[data-rerun-confirm]").click()
+    expect(warning).to_contain_text("Mezitím")
+    expect(warning.locator("[data-rerun-cancel]")).to_be_focused()
+    warning.locator("[data-rerun-confirm]").click()
+    expect(warning).to_be_hidden()
+    assert [attempt["corrections_revision"] for attempt in attempts] == ["a", "b"]
+
+
 def test_approved_layout_cannot_be_submitted_for_another_round_until_edited(page):
     # Approval can retain notes from the previous round.
     def retained_note(route):
         data = route.fetch().json()
+        data.update(discards=1, corrections_revision="a")
         data["pages"][0]["note"] = "Dřívější poznámka"
         route.fulfill(json=data)
 
@@ -227,10 +254,25 @@ def test_approved_layout_cannot_be_submitted_for_another_round_until_edited(page
     expect(note).to_have_value("Dřívější poznámka")
     process = page.get_by_role("button", name="Výběr pro AI")
     expect(process).to_be_disabled()
-    page.once("dialog", lambda dialog: dialog.accept())
-    with page.expect_response("**/layout/pages/0/note") as saved:
+    attempts, warnings = [], []
+
+    def save(route):
+        attempts.append(route.request.post_data_json)
+        if len(attempts) == 1:
+            route.fulfill(status=409, json={"corrections": 1, "corrections_revision": "b"})
+        else:
+            route.continue_()
+
+    def accept(dialog):
+        warnings.append(dialog.message)
+        dialog.accept()
+
+    page.route("**/layout/pages/0/note", save)
+    page.on("dialog", accept)
+    with page.expect_response(lambda r: r.request.method == "PUT" and r.ok):
         note.fill("Nová poznámka")
-    assert saved.value.ok
+    assert len(warnings) == 2 and "Mezitím" in warnings[1]
+    assert [attempt["corrections_revision"] for attempt in attempts] == ["a", "b"]
     expect(process).to_be_enabled()
     process.click()
     expect(page.get_by_role("dialog")).to_contain_text("Nová poznámka")

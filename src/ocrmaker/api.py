@@ -50,6 +50,8 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
     @app.exception_handler(ConfirmationRequired)
     async def confirmation(request, exc: ConfirmationRequired):
         impact = {"detail": str(exc), "corrections": exc.corrections}
+        if exc.corrections_revision:
+            impact["corrections_revision"] = exc.corrections_revision
         if exc.layout:
             impact["layout"] = exc.layout
         return JSONResponse(impact, status_code=409)
@@ -137,6 +139,7 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
     def rerun(project_id: str, step_id: str, body: dict | None = None):
         body = body or {}
         return workflow.start(project_id, "rerun", step_id=step_id, discard_corrections=body.get("discard_corrections"),
+                              corrections_revision=body.get("corrections_revision"),
                               discard_layout=body.get("discard_layout"), fresh=body.get("fresh") is True)
 
     @app.get("/api/projects/{project_id}/steps/{step_id}/overlay/{page}")
@@ -161,15 +164,18 @@ def create_api(workflow: Workflow, *, token: str | None = None, control=None) ->
 
     @app.put("/api/projects/{project_id}/layout/pages/{page}")
     def edit_layout(project_id: str, page: int, body: dict):
-        """Save a page's layout at once: {"parts": [...] (ocrmaker.layout_review), "discard_corrections"?}."""
+        """Save a page's layout at once: {"parts": [...] (ocrmaker.layout_review),
+        "discard_corrections"?, "corrections_revision"?}."""
         return workflow.edit_layout(project_id, page, body.get("parts"),
-                                    discard_corrections=body.get("discard_corrections"))
+                                    discard_corrections=body.get("discard_corrections"),
+                                    corrections_revision=body.get("corrections_revision"))
 
     @app.put("/api/projects/{project_id}/layout/pages/{page}/note")
     def layout_note(project_id: str, page: int, body: dict):
-        """Save a page's layout note at once: {"text", "discard_corrections"?}."""
+        """Save a page's layout note at once: {"text", "discard_corrections"?, "corrections_revision"?}."""
         return workflow.layout_note(project_id, page, body.get("text"),
-                                    discard_corrections=body.get("discard_corrections"))
+                                    discard_corrections=body.get("discard_corrections"),
+                                    corrections_revision=body.get("corrections_revision"))
 
     @app.post("/api/projects/{project_id}/layout/process", status_code=202)
     def process_layout(project_id: str):

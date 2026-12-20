@@ -127,7 +127,8 @@ def test_a_rerun_that_discards_corrections_keeps_every_earlier_entry(reviewed):
     workflow.correct(pid, item["page"], item["id"], "čtvrtek", source="queue")
     workflow.add_note(pid, 0, [40, 60, 200, 120], "Ověřit jméno.")
 
-    workflow.rerun(pid, "problems", discard_corrections=2)
+    impact = workflow.rerun_impact(pid, "problems")
+    workflow.rerun(pid, "problems", discard_corrections=2, corrections_revision=impact["corrections_revision"])
 
     assert workflow.corrections(pid) == []
     entries = workflow.store.interventions(pid)
@@ -216,7 +217,8 @@ def test_a_layout_edit_after_approval_records_the_corrections_it_discards(review
     item = workflow.review_queue(pid)["items"][0]
     workflow.correct(pid, item["page"], item["id"], "čtvrtek")
 
-    workflow.layout_note(pid, 0, "Nadpis chybí.", discard_corrections=1)
+    workflow.layout_note(pid, 0, "Nadpis chybí.", discard_corrections=1,
+                         corrections_revision=workflow.layout(pid)["corrections_revision"])
 
     assert kinds(workflow, pid) == ["opened", "correction", "layout_reopened"]
     assert workflow.store.interventions(pid)[-1]["discarded"] == 1

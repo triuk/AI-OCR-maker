@@ -297,7 +297,7 @@ function cancelRerun() {
   hideRerunConfirm();
   trigger?.focus();
 }
-function askRerunConfirm(projectId, step, impact, fresh) {
+function askRerunConfirm(projectId, step, impact, fresh, changed = false) {
   const {corrections, layout} = impact;
   const losses = [];
   if (layout) {
@@ -308,7 +308,7 @@ function askRerunConfirm(projectId, step, impact, fresh) {
   if (corrections) losses.push(`${corrections} ${plural(corrections, "ruční opravu", "ruční opravy", "ručních oprav")}`);
   rerunAsked = {project: projectId, fresh};
   const box = $("rerunConfirm");
-  box.innerHTML = `<p>Opakování kroku „${esc(step.label)}“ zahodí <strong>${esc(new Intl.ListFormat("cs").format(losses))}</strong>.
+  box.innerHTML = `<p>${changed ? "Mezitím se změnily uložené úpravy. " : ""}Opakování kroku „${esc(step.label)}“ zahodí <strong>${esc(new Intl.ListFormat("cs").format(losses))}</strong>.
     Krok a všechny další kroky se spustí znovu od čistého stavu.</p>
     <div class="confirm-actions"><button type="button" data-rerun-cancel>Zrušit</button>
     <button type="button" class="danger" data-rerun-confirm>Zahodit změny a spustit znovu</button></div>`;
@@ -333,10 +333,10 @@ async function postRerun(projectId, step, impact, fresh) {
   if (!await canLeavePreview()) return;
   try {
     await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST",
-              {discard_corrections: impact.corrections, discard_layout: impact.layout, fresh});
+              {discard_corrections: impact.corrections, corrections_revision: impact.corrections_revision, discard_layout: impact.layout, fresh});
   } catch (e) {
     if (e.status === 409 && typeof e.data?.corrections === "number" && (e.data.layout || e.data.corrections)
-        && currentId === projectId && selectedStep === step.id) return askRerunConfirm(projectId, step, e.data, fresh);
+        && currentId === projectId && selectedStep === step.id) return askRerunConfirm(projectId, step, e.data, fresh, true);
     throw e;
   }
   hideRerunConfirm();

@@ -189,10 +189,10 @@ def test_editing_after_approval_asks_to_discard_the_corrections_and_makes_the_la
     parts[0]["regions"][0]["locked"] = False
 
     with pytest.raises(ConfirmationRequired) as refused:
-        workflow.edit_layout(pid, 1, parts)
+        workflow.edit_layout(pid, 1, parts, discard_corrections=1)
     assert refused.value.corrections == 1 and workflow.get(pid)["layout"] == "approved"
 
-    workflow.edit_layout(pid, 1, parts, discard_corrections=1)
+    workflow.edit_layout(pid, 1, parts, discard_corrections=1, corrections_revision=refused.value.corrections_revision)
 
     project = workflow.get(pid)
     assert project["layout"] == "waiting" and states(project)["ocr"] == "pending"
@@ -287,5 +287,6 @@ def test_the_layout_editor_api_saves_edits_and_runs_rounds_and_approval(client, 
     refused = client.put(f"/api/projects/{pid}/layout/pages/1/note", json={"text": "Ještě jednou."})
     assert refused.status_code == 409 and refused.json()["corrections"] == 1
     confirmed = client.put(f"/api/projects/{pid}/layout/pages/1/note",
-                           json={"text": "Ještě jednou.", "discard_corrections": 1})
+                           json={"text": "Ještě jednou.", "discard_corrections": 1,
+                                 "corrections_revision": refused.json()["corrections_revision"]})
     assert confirmed.status_code == 200 and client.get(f"/api/projects/{pid}").json()["layout"] == "waiting"
