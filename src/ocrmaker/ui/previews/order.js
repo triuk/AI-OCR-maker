@@ -2,7 +2,7 @@
 // Reading order step preview: the articles numbered in reading order, each in its own colour, with arrows
 // leading from block to block in the order the text is read.
 (function () {
-  const {pageViewer, svg, box, toRaster, rasterBounds, orderClass} = window.ocrmaker;
+  const {pageViewer, svg, toRaster, rasterBounds, orderClass, drawOrderBlock} = window.ocrmaker;
   const GROUPS = {article: "článek", header: "záhlaví", footer: "zápatí", ad: "inzerát"};
   const centre = (page, bbox) => toRaster(page, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2);
 
@@ -32,7 +32,7 @@
         + (item.continues ? `\nNavazuje na ${item.continues} z předchozí strany` : "");
       for (const block of item.blocks) {
         const detail = block.rows ? `\nTabulka (${block.rows} × ${block.columns}), čtení po řádcích` : "";
-        box(block.bbox, {class: `order-block ${cls}`, "data-tip": tip + detail}, layer);
+        drawOrderBlock(layer, block.bbox, cls, tip + detail);
       }
       // Arrows from each block's centre to the next one's, in raster pixels so they stay upright and sharp.
       for (let i = 1; i < item.blocks.length; i++) {

@@ -48,6 +48,12 @@
   const orderClass = (item, number = item.number) =>
     item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
 
+  function drawOrderBlock(layer, bbox, cls, tip) {
+    // The light outer stroke keeps the dark inzerát outline visible over ink.
+    if (cls === "order-ad") box(bbox, {class: "order-ad-edge", "aria-hidden": "true"}, layer);
+    box(bbox, {class: `order-block ${cls}`, ...(tip ? {"data-tip": tip} : {})}, layer);
+  }
+
   // Number badges are sized relative to the raster so they read the same at any resolution.
   const badgeSize = page => Math.max(page.raster.width, page.raster.height) / 70;
 
@@ -508,6 +514,6 @@
   }
 
   window.ocrmaker = Object.assign(window.ocrmaker || {}, {
-    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, blockBadge,
+    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, drawOrderBlock, blockBadge,
   });
 })();

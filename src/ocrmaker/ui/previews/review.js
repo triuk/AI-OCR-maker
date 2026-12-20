@@ -8,7 +8,7 @@
 // offered as a one-click suggestion for the markers that match it (propagation). The Poznámky tab lists
 // region notes, drawn on the scan or entered as percentages.
 (function () {
-  const {pageViewer, box, svg, rasterBounds, orderClass, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, svg, rasterBounds, orderClass, drawOrderBlock, api, apiUrl, esc, plural, toast} = window.ocrmaker;
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
   // Which step's overlay each mode draws.
   const MODE_STEPS = {layout: "layout", order: "order", confidence: "ocr"};
@@ -173,7 +173,7 @@
       for (const item of articles) {
         const number = numbers.get(item.id) ?? item.number;
         const cls = orderClass(item, number);
-        for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`}, layer);
+        for (const block of item.blocks) drawOrderBlock(layer, block.bbox, cls);
         if (item.kind !== "article" || !item.blocks.length) continue;
         const [x, y] = position(blocks.get(item.blocks[0]));
         placed.push([x, y]);
