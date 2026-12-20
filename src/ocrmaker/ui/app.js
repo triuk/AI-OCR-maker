@@ -70,12 +70,23 @@ async function act(fn, dialog) {
     error.scrollIntoView({block: "nearest"});
   }
 }
-// Editors can finish pending writes or veto navigation before the preview is disposed.
+// Navigation commits immediately. For a server action, consent only covers drafts
+// in this editor and takes effect once the request is accepted.
 let livePreview = null;
-async function canLeavePreview() {
+async function leavePreview(request) {
   const editor = livePreview, key = previewKey;
-  if (editor?.beforeLeave && !await editor.beforeLeave()) return false;
-  return previewKey === key && editor === livePreview;
+  const sameEditor = () => previewKey === key && editor === livePreview;
+  const consent = editor?.beforeLeave ? await editor.beforeLeave() : true;
+  if (!consent || !sameEditor()) return false;
+  if (request) {
+    await request();
+    if (!sameEditor() || !consent.discard) return true;
+    consent.discard();
+    // Let renderStepPreview remount even if the run id didn't change. It
+    // still guards any typing that began while the request was in flight.
+  } else disposePreview();
+  previewKey = "";
+  return true;
 }
 function disposePreview() {
   const handle = livePreview;
@@ -174,7 +185,9 @@ function renderWorkspace() {
   if (offer) {
     if (button.textContent !== offer.label) button.textContent = offer.label;
     button.disabled = p.running;
-    button.onclick = () => act(async () => { await api(`/projects/${p.id}/${offer.path}`, "POST"); await refresh(); });
+    button.onclick = () => act(async () => {
+      if (await leavePreview(() => api(`/projects/${p.id}/${offer.path}`, "POST"))) await refresh();
+    });
   }
   if (rerunAsked && rerunAsked.project !== p.id) hideRerunConfirm();
   renderSteps(p);
@@ -199,8 +212,7 @@ function renderSteps(p) {
   if (stepMarkup === markup) return;
   $("steps").innerHTML = stepMarkup = markup;
   $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => act(async () => {
-    if (tile.dataset.step === selectedStep || !await canLeavePreview()) return;
-    disposePreview();
+    if (tile.dataset.step === selectedStep || !await leavePreview()) return;
     hideRerunConfirm();
     selectedStep = tile.dataset.step;
     renderWorkspace();
@@ -330,10 +342,10 @@ async function rerunStep(projectId, step, fresh = false) {
 }
 async function postRerun(projectId, step, impact, fresh) {
   // The user may have edited again while the impact request was in flight.
-  if (!await canLeavePreview()) return;
   try {
-    await api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST",
-              {discard_corrections: impact.corrections, corrections_revision: impact.corrections_revision, discard_layout: impact.layout, fresh});
+    const body = {discard_corrections: impact.corrections, corrections_revision: impact.corrections_revision,
+                  discard_layout: impact.layout, fresh};
+    if (!await leavePreview(() => api(`/projects/${projectId}/steps/${encodeURIComponent(step.id)}/rerun`, "POST", body))) return;
   } catch (e) {
     if (e.status === 409 && typeof e.data?.corrections === "number" && (e.data.layout || e.data.corrections)
         && currentId === projectId && selectedStep === step.id) return askRerunConfirm(projectId, step, e.data, fresh, true);
@@ -386,14 +398,13 @@ async function refresh() {
 
 async function selectProject(id) {
   if (id !== currentId) {
-    if (!await canLeavePreview()) return false;
-    disposePreview();
+    if (!await leavePreview()) return false;
     const p = projects.find(project => project.id === id);
     const start = p?.steps.find(s => layoutWaiting(p, s) || s.state === "failed" || s.state === "running")
       || p?.steps.find(s => s.id === "export" && ["done", "warning"].includes(s.state))
       || p?.steps.find(s => s.manual && s.implemented && reviewReady(p, s));
     selectedStep = start?.id ?? null;
-    previewKey = ""; hideRerunConfirm();
+    hideRerunConfirm();
   }
   currentId = id;
   try { localStorage.setItem("ocrmaker.project", id); } catch {}
@@ -569,17 +580,14 @@ function wireControls() {
   $("checkAi").onclick = checkAi;
   for (const action of ["run", "export"]) {
     $(action + "Button").onclick = () => act(async () => {
-      if (!await canLeavePreview()) return;
-      await api(`/projects/${currentId}/${action}`, "POST");
-      await refresh();
+      if (await leavePreview(() => api(`/projects/${currentId}/${action}`, "POST"))) await refresh();
     });
   }
   $("stopButton").onclick = () => act(async () => { await api(`/projects/${currentId}/stop`, "POST"); toast("Zpracování se zastavuje…"); });
   $("projectSearch").oninput = renderProjects;
   $("shutdown").onclick = () => act(async () => {
     if (!confirm("Vypnout aplikaci? Probíhající zpracování se zastaví, hotové kroky zůstanou uložené.")) return;
-    if (!await canLeavePreview()) return;
-    await api("/application/shutdown", "POST");
+    if (!await leavePreview(() => api("/application/shutdown", "POST"))) return;
     $("connection").textContent = "Aplikace je vypnutá"; $("connection").className = "connection offline";
   });
   document.querySelectorAll("[data-close]").forEach(button => button.onclick = () => button.closest("dialog").close());

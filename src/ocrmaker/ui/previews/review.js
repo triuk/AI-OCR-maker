@@ -85,12 +85,27 @@
       button.hidden = !drafts.size;
       button.textContent = `Neuloženo: ${drafts.size} · zobrazit`;
     }
-    async function beforeLeave() {
+    function beforeLeave() {
       if (writing.size) {
         toast("Opravy se ještě ukládají. Počkejte na dokončení zápisu.");
         return false;
       }
-      return !hasPending() || confirm("V Ruční kontrole máte rozepsané opravy nebo poznámky. Zahodit je a pokračovat?");
+      if (!hasPending()) return true;
+      if (!confirm("V Ruční kontrole máte rozepsané opravy nebo poznámky. Zahodit je a pokračovat?")) return false;
+      // Each keystroke replaces a word draft. The note editor instead mutates its note in place.
+      const confirmed = new Map(drafts), note = state.note, revision = note?.revision;
+      return {discard() {
+        const item = current();
+        for (const [key, draft] of confirmed) {
+          if (drafts.get(key) !== draft || writing.has(key)) continue;
+          drafts.delete(key);
+          if (state.selected && draftKey(state.selected.page, state.selected.target) === key) state.selected = null;
+          if (state.tab === "queue" && item && draftKey(item.page, item.id) === key) renderQueue();
+        }
+        if (note?.dirty && note === state.note && note.revision === revision && !writing.has("note")) state.note = null;
+        showDraftCount();
+        state.viewer.redraw();
+      }};
     }
 
     // Data -----------------------------------------------------------------------------------------
@@ -591,7 +606,7 @@
       });
       if (!editing) return;
       const input = panel.querySelector(".note-input");
-      input.oninput = () => { editing.text = input.value; editing.dirty = true; };
+      input.oninput = () => { editing.text = input.value; editing.dirty = true; editing.revision++; };
       async function close(id) {
         if (!await closeEditor(editing, "notes")) return;
         const button = id && panel.querySelector(`[data-note="${CSS.escape(id)}"]`);
@@ -623,6 +638,7 @@
       if (writing.has("note")) return toast("Poznámka se ještě ukládá.");
       if (!adjusted && state.note?.dirty && !confirm("Zahodit rozepsanou poznámku a otevřít jinou oblast?")) return;
       note.dirty = adjusted || !note.id;
+      note.revision = 0;
       note.centre = state.viewer.page();
       state.note = note;
       const view = await pageView(note.page);

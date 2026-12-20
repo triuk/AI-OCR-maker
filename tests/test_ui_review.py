@@ -65,6 +65,62 @@ def test_leaving_review_requires_discarding_word_drafts(page):
     playwright.expect(editor).not_to_have_value("Neztratit")
 
 
+def test_export_discards_confirmed_words_and_notes_only_on_success(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    words.first.click()
+    page.locator(".word-input").fill("Rozepsaná oprava")
+    notes = page.get_by_role("tab", name="Poznámky")
+    notes.click()
+    page.locator("[data-area]").click()
+    page.locator('.area-dialog[open] [name="x"]').press("Enter")
+    note = page.locator(".note-input")
+    note.fill("Rozepsaná poznámka")
+    export = page.locator("#exportButton")
+    page.route("**/export", lambda route: route.fulfill(status=409, json={"detail": "Export odmítnut"}), times=1)
+    page.once("dialog", lambda dialog: dialog.accept())
+    export.press("Enter")
+    playwright.expect(page.locator("#toast")).to_have_text("Export odmítnut")
+    playwright.expect(note).to_have_value("Rozepsaná poznámka")
+    playwright.expect(page.locator(".review-drafts")).to_be_visible()
+
+    # Keep the step and its run id identical on refresh.
+    page.route("**/export", lambda route: route.fulfill(json={}), times=1)
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/api/projects"):
+        export.click()
+    playwright.expect(page.locator(".review-table")).to_be_visible()
+    playwright.expect(page.locator(".review-drafts")).to_be_hidden()
+    words.first.click()
+    playwright.expect(page.locator(".word-input")).not_to_have_value("Rozepsaná oprava")
+    notes.click()
+    playwright.expect(page.get_by_role("button", name="Nová poznámka")).to_be_visible()
+
+
+def test_pending_export_discards_only_unchanged_drafts(page):
+    open_review(page)
+    words = page.locator(".review-table [data-target]")
+    editor = page.locator(".word-input")
+    words.first.click()
+    editor.fill("První")
+    words.nth(1).click()
+    editor.fill("Druhá")
+    pending = []
+    page.route("**/export", lambda route: pending.append(route), times=1)
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_request("**/export"):
+        page.locator("#exportButton").click()
+    editor.fill("Novější")
+    editor.press("ArrowLeft")
+    with page.expect_response("**/api/projects"):
+        pending[0].fulfill(json={})
+    playwright.expect(page.locator(".review-drafts")).to_contain_text("Neuloženo: 1")
+    page.keyboard.press("x")
+    playwright.expect(editor).to_have_value("Novějšxí")
+    words.first.click()
+    playwright.expect(editor).not_to_have_value("První")
+
+
 def test_review_legend_restarts_after_overlay_change(page):
     open_review(page)
     page.set_viewport_size({"width": 390, "height": 844})
