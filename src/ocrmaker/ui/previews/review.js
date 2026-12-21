@@ -226,6 +226,12 @@
         }
       }
     }
+    function drawNoteBox(layer, bbox, selected, attrs = {}) {
+      const stateClass = selected ? " selected" : "";
+      box(bbox, {class: `review-outline-backing review-note-backing${stateClass}`, "aria-hidden": "true"}, layer);
+      box(bbox, {class: `review-note${stateClass}`, ...attrs}, layer);
+    }
+
     function draw(layer, overlay, page) {
       drawMode(layer, overlay.mode, overlay.view, page);
       const selected = state.selected && state.selected.page === page.index ? state.selected.target : null;
@@ -235,15 +241,18 @@
                      selected === word.target ? "review-selected" : ""];
         const tip = word.deleted ? `Smazáno ručně (původně ${quoted(word.previous)})\nKlepnutím vrátíte nebo opravíte`
           : `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`;
+        if (word.origin === "doubtful" && selected !== word.target) {
+          box(word.bbox, {class: "review-outline-backing review-doubtful-backing", "aria-hidden": "true"}, layer);
+        }
         box(word.bbox, {class: cls.join(" "), "data-select": word.target, "data-tip": tip}, layer);
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
         const editing = state.note?.id === note.id;
-        box(editing ? state.note.bbox : note.bbox, {class: `review-note ${editing ? "selected" : ""}`,
-                        "data-select": `note:${note.id}`, "data-tip": `Poznámka: ${note.text}\nKlepnutím upravíte`}, layer);
+        drawNoteBox(layer, editing ? state.note.bbox : note.bbox, editing,
+                    {"data-select": `note:${note.id}`, "data-tip": `Poznámka: ${note.text}\nKlepnutím upravíte`});
       }
-      if (state.note && !state.note.id && state.note.page === page.index) box(state.note.bbox, {class: "review-note selected"}, layer);
+      if (state.note && !state.note.id && state.note.page === page.index) drawNoteBox(layer, state.note.bbox, true);
       const item = current();
       if (item && item.page === page.index && state.tab === "queue") box(item.bbox, {class: "review-current"}, layer);
     }
