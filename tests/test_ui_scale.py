@@ -4,7 +4,7 @@ from math import dist
 
 import pymupdf
 import pytest
-from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
+from ui_helpers import application as application, browser_page as browser_page, open_review, open_step, playwright
 
 
 def repeat_layout(page, count):
@@ -154,7 +154,7 @@ def test_outlines_have_a_white_edge_on_a_colour_scan_that_spares_the_print(page,
     scan.set_rect(scan.irect, blue)
     page.route("**/pages/*/image*", lambda route: route.fulfill(body=scan.tobytes("png"), content_type="image/png"))
     page.locator(".project-card").filter(has_text="zpravodaj").click()
-    page.locator(f'[data-step="{step}"]').click()
+    open_step(page, step)
     page.locator(f".viewer-overlay {shape}").first.wait_for()  # the legend repeats some of the classes
     # Leave the edge alone over the scan. Its own pixels show where it covers the print.
     page.add_style_tag(content=".viewer-overlay *:not(.overlay-layer, .scan-edge, mask, mask *) { display: none; }")
@@ -179,7 +179,7 @@ def test_outlines_have_a_white_edge_on_a_colour_scan_that_spares_the_print(page,
 
 def test_block_numbers_stay_off_the_print(page):
     page.locator(".project-card").filter(has_text="zpravodaj").click()
-    page.locator('[data-step="layout"]').click()
+    open_step(page, "layout")
     page.locator(".block-badge").first.wait_for()
     overlay = page.locator(".viewer-overlay").first
     blocks = [block.bounding_box() for block in overlay.locator(".layout-block").all()]

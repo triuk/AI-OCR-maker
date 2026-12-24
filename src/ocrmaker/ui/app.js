@@ -197,29 +197,82 @@ function renderWorkspace() {
 // The layout regions are done but wait for the person to approve them (ADR 0006): the Layout tile says so.
 const layoutWaiting = (p, s) => s.id === "regions" && p.layout === "waiting" && !p.running && ["done", "warning"].includes(s.state);
 const stepStatus = (p, s) => layoutWaiting(p, s) ? "Čeká na schválení" : STATE_LABELS[s.state] || s.state;
+const finished = s => ["done", "warning"].includes(s.state);
+const statusClass = (p, s) => layoutWaiting(p, s) ? "waiting" : s.state;
+
+// The tiles of the strip: one per step, or one per step group (GLOSSARY), whose steps the preview panel switches between.
+function stepTiles(p) {
+  const tiles = [];
+  for (const s of p.steps) {
+    if (s.group && tiles.at(-1)?.group === s.group) tiles.at(-1).steps.push(s);
+    else tiles.push({group: s.group, steps: [s]});
+  }
+  return tiles;
+}
+// A group shows the worst state of its steps and names the step it comes from.
+function groupStatus(steps) {
+  const known = steps.filter(s => s.implemented), warned = known.filter(s => s.state === "warning");
+  const names = warned.map(s => s.label).join(", ");
+  const active = known.find(s => s.state === "failed") || known.find(s => s.state === "running");
+  const next = known.find(s => !finished(s));
+  const note = names && next ? `Varování: ${names}` : "";
+  if (active?.state === "running") {
+    const {done, total} = active.progress || {};
+    return {cls: "running", text: active.label + (total ? ` ${done}/${total}` : ""), active, note};
+  }
+  if (active) return {cls: "failed", text: `${STATE_LABELS.failed}: ${active.label}`, active, note};
+  if (next) return {cls: "pending", text: STATE_LABELS.pending + (next === known[0] ? "" : `: ${next.label}`), note};
+  return names ? {cls: "warning", text: `${STATE_LABELS.warning}: ${names}`, note} : {cls: "done", text: STATE_LABELS.done, note};
+}
+function tileMarkup(p, {group, steps}, index) {
+  const [s] = steps;
+  const status = group ? groupStatus(steps) : {cls: statusClass(p, s), text: stepStatus(p, s), active: s, note: ""};
+  const running = status.active?.state === "running" ? status.active : null;
+  const left = running ? timeLeft(running.progress) : "";
+  const progress = running?.progress ? `<progress max="${running.progress.total || 1}" value="${running.progress.done}" title="${esc(left)}"></progress>${left ? `<span class="left">${esc(left)}</span>` : ""}` : "";
+  const implemented = steps.some(step => step.implemented), selected = steps.some(step => step.id === selectedStep);
+  const messages = steps.filter(step => step.message).map(step => group ? `${step.label}: ${step.message}` : step.message);
+  const title = [implemented ? "" : "Krok zatím není k dispozici.", ...messages].filter(Boolean).join("\n");
+  return `<li><button class="step ${status.cls} ${implemented ? "" : "unavailable"} ${selected ? "selected" : ""}" ${group ? `data-group="${esc(group)}"` : `data-step="${esc(s.id)}"`} ${selected ? 'aria-current="step"' : ""} title="${esc(title)}">
+      <span class="number">${index + 1}</span><span class="label">${esc(group || s.label)}</span>${progress}
+      <span class="state">${esc(status.text)}</span>${status.note ? `<span class="note">${esc(status.note)}</span>` : ""}</button></li>`;
+}
+async function openStep(id) {
+  if (id === selectedStep || !await leavePreview()) return;
+  hideRerunConfirm();
+  selectedStep = id;
+  renderWorkspace();
+}
 function renderSteps(p) {
-  const focused = document.activeElement.dataset.step;
-  const changed = $("steps").querySelector(".selected")?.dataset.step !== selectedStep;
-  const markup = p.steps.map((s, index) => {
-    const waiting = layoutWaiting(p, s);
-    const left = s.state === "running" ? timeLeft(s.progress) : "";
-    const progress = s.state === "running" && s.progress ? `<progress max="${s.progress.total || 1}" value="${s.progress.done}" title="${esc(left)}"></progress>${left ? `<span class="left">${esc(left)}</span>` : ""}` : "";
-    const title = [s.implemented ? "" : "Krok zatím není k dispozici.", s.message || ""].filter(Boolean).join("\n");
-    return `<li><button class="step ${waiting ? "waiting" : s.state} ${s.implemented ? "" : "unavailable"} ${s.id === selectedStep ? "selected" : ""}" data-step="${esc(s.id)}" ${s.id === selectedStep ? 'aria-current="step"' : ""} title="${esc(title)}">
-      <span class="number">${index + 1}</span><span class="label">${esc(s.label)}</span>${progress}
-      <span class="state">${esc(stepStatus(p, s))}</span></button></li>`;
-  }).join("");
+  const strip = $("steps"), tiles = stepTiles(p);
+  const buttons = () => [...strip.querySelectorAll(".step")];
+  const focused = buttons().indexOf(document.activeElement);
+  const changed = buttons().findIndex(tile => tile.matches(".selected")) !== tiles.findIndex(t => t.steps.some(s => s.id === selectedStep));
+  const markup = tiles.map((tile, index) => tileMarkup(p, tile, index)).join("");
   if (stepMarkup === markup) return;
-  $("steps").innerHTML = stepMarkup = markup;
-  $("steps").querySelectorAll("[data-step]").forEach(tile => tile.onclick = () => act(async () => {
-    if (tile.dataset.step === selectedStep || !await leavePreview()) return;
-    hideRerunConfirm();
-    selectedStep = tile.dataset.step;
-    renderWorkspace();
+  strip.innerHTML = stepMarkup = markup;
+  buttons().forEach((button, index) => button.onclick = () => act(async () => {
+    const {steps} = stepTiles(current())[index];
+    if (steps.some(s => s.id === selectedStep)) return;
+    // A group opens at the step that needs attention or works now, otherwise at its first.
+    await openStep((groupStatus(steps).active || steps[0]).id);
   }));
-  if (focused) $("steps").querySelector(`[data-step="${focused}"]`)?.focus({preventScroll: true});
+  if (focused >= 0) buttons()[focused]?.focus({preventScroll: true});
   updateStepStrip();
   if (changed) revealStep();
+}
+
+// The steps of the open step's group, switched inside the preview panel.
+function renderStepSwitch(p, step) {
+  const nav = $("stepPreview").querySelector(".step-switch");
+  if (!nav) return;
+  const markup = p.steps.filter(s => s.group === step.group).map(s => `<button type="button" class="${s.state}" data-step="${esc(s.id)}" ${s.id === step.id ? 'aria-current="true"' : ""}>
+      <span class="label">${esc(s.label)}</span><span class="state">${esc(stepStatus(p, s))}</span></button>`).join("");
+  if (nav.dataset.markup === markup) return;
+  const focused = nav.contains(document.activeElement) && document.activeElement.dataset.step;
+  nav.innerHTML = nav.dataset.markup = markup;
+  nav.querySelectorAll("button").forEach(button => button.onclick = () => act(() => openStep(button.dataset.step)));
+  if (focused) nav.querySelector(`[data-step="${focused}"]`)?.focus({preventScroll: true});
 }
 
 function updateStepStrip() {
@@ -243,6 +296,25 @@ function revealStep() {
   else if (item.right > bounds.right - 4) strip.scrollLeft += item.right - bounds.right + 4;
 }
 
+// What the person can change about an automatic step: the project settings its result depends on, or the layout.
+const STEP_SETTINGS = {ocr: ["ai_reading"], problems: ["problem_unreadable_confidence", "problem_doubtful_confidence", "project_dictionary"],
+                       reconstruct: ["reconstruction_accept_confidence"], lookup: ["web_lookup"]};
+const LAYOUT_DECIDES = ["layout", "order"];
+// The settings each finished step ran with, noted when a save changes them; kept until the page is reloaded.
+const usedSettings = new Map();
+function noteUsedSettings(p) {
+  for (const s of p.steps) {
+    const key = `${p.id}/${s.id}`;
+    if (STEP_SETTINGS[s.id] && s.state !== "pending" && usedSettings.get(key)?.started !== s.started)
+      usedSettings.set(key, {started: s.started, settings: p.settings});
+  }
+}
+function settingsChanged(p, step) {
+  const used = usedSettings.get(`${p.id}/${step.id}`);
+  return used?.started === step.started && step.state !== "pending"
+    && STEP_SETTINGS[step.id].some(name => JSON.stringify(used.settings[name]) !== JSON.stringify(p.settings[name]));
+}
+
 let previewKey = "";
 function renderStepPreview(p) {
   const container = $("stepPreview");
@@ -255,10 +327,12 @@ function renderStepPreview(p) {
     return;
   }
   // Re-render only when the step changed, so a preview being zoomed is not reset by polling.
-  const key = [p.id, step.id, step.state, step.run_id, step.finished, step.progress && step.progress.done].join("|");
+  const stale = !!STEP_SETTINGS[step.id] && settingsChanged(p, step);
+  const key = [p.id, step.id, step.state, step.run_id, step.finished, step.progress && step.progress.done, stale].join("|");
   if (key === previewKey) {
     const status = container.querySelector(".facts .state");
     if (status.textContent !== stepStatus(p, step)) status.textContent = stepStatus(p, step);
+    renderStepSwitch(p, step);
     if (livePreview) livePreview.update(p);
     return;
   }
@@ -266,17 +340,24 @@ function renderStepPreview(p) {
   // draft is resolved, then the next poll can mount the new preview.
   if (livePreview?.hasPending?.()) return;
   previewKey = key;
+  const held = container.contains(document.activeElement) ? document.activeElement : null;
+  const focus = held?.id ? `#${held.id}` : held?.dataset.step ? `.step-switch [data-step="${held.dataset.step}"]` : "";
   disposePreview();
   const facts = [step.started && `zahájeno ${dateTime(step.started)}`,
                  step.duration != null && `trvání ${seconds(step.duration)}`,
                  step.progress && `${step.progress.label || ""} ${step.progress.done}/${step.progress.total}`,
                  step.state === "running" && timeLeft(step.progress)].filter(Boolean);
   const rerunnable = step.implemented && step.state !== "pending";
-  container.innerHTML = `<div class="preview-head"><h2>${esc(step.label)}</h2>${rerunnable ? `<button id="rerunStep" type="button" title="Spustí krok znovu od čistého stavu; jeho výsledky i výsledky všech dalších kroků se nahradí">Spustit znovu</button>` : ""}${rerunnable && step.fresh_rerun ? `<button type="button" data-fresh-rerun title="Spustí krok znovu a nepřevezme nic z dřívějších běhů (např. AI přečte znovu každou oblast, i nezměněnou)">${esc(step.fresh_rerun)}</button>` : ""}</div>
+  container.innerHTML = `${step.group ? `<nav class="step-switch" aria-label="${esc(step.group)}"></nav>` : ""}<div class="preview-head"><h2>${esc(step.label)}</h2>${STEP_SETTINGS[step.id] ? `<button id="stepSettings" type="button">Nastavení kroku</button>` : ""}${LAYOUT_DECIDES.includes(step.id) ? `<button id="editLayout" type="button">Upravit v Rozvržení</button>` : ""}${rerunnable ? `<button id="rerunStep" type="button" title="Spustí krok znovu od čistého stavu; jeho výsledky i výsledky všech dalších kroků se nahradí">Spustit znovu</button>` : ""}${rerunnable && step.fresh_rerun ? `<button type="button" data-fresh-rerun title="Spustí krok znovu a nepřevezme nic z dřívějších běhů (např. AI přečte znovu každou oblast, i nezměněnou)">${esc(step.fresh_rerun)}</button>` : ""}</div>
     <div class="facts"><span class="state">${esc(stepStatus(p, step))}</span>${facts.length ? " · " + esc(facts.join(" · ")) : ""}</div>
-    ${step.message ? `<div class="notice ${step.state === "failed" ? "error" : ""}">${esc(step.message)}</div>` : ""}<div class="preview-body"></div>`;
+    ${step.message ? `<div class="notice ${step.state === "failed" ? "error" : ""}">${esc(step.message)}</div>` : ""}${stale ? `<div class="notice settings-changed">Nastavení se změnilo, projeví se po novém spuštění. <button type="button" class="notice-action" data-settings-rerun>Spustit znovu</button></div>` : ""}<div class="preview-body"></div>`;
+  renderStepSwitch(p, step);
+  if (focus) container.querySelector(focus)?.focus({preventScroll: true});
   const body = container.querySelector(".preview-body");
   if (rerunnable) container.querySelector("#rerunStep").onclick = () => act(() => rerunStep(p.id, step));
+  if (stale) container.querySelector("[data-settings-rerun]").onclick = () => act(() => rerunStep(p.id, step));
+  if (STEP_SETTINGS[step.id]) $("stepSettings").onclick = () => openSettings(step.id);
+  if (LAYOUT_DECIDES.includes(step.id)) $("editLayout").onclick = () => act(() => openStep("regions"));
   const fresh = container.querySelector("[data-fresh-rerun]");
   if (fresh) fresh.onclick = () => act(() => rerunStep(p.id, step, true));
   updateRerunButton(p, step);
@@ -299,8 +380,7 @@ let rerunAsked = null;
 function updateRerunButton(p, step) {
   const button = $("rerunStep");
   if (button) button.disabled = p.running;
-  const fresh = document.querySelector("[data-fresh-rerun]");
-  if (fresh) fresh.disabled = p.running;
+  document.querySelectorAll("[data-fresh-rerun], [data-settings-rerun]").forEach(other => other.disabled = p.running);
   if (p.running && rerunAsked && rerunAsked.project === p.id) hideRerunConfirm();
 }
 function hideRerunConfirm() { rerunAsked = null; $("rerunConfirm").hidden = true; $("rerunConfirm").innerHTML = ""; }
@@ -464,7 +544,8 @@ function aiChoice() {
   return {ai_provider: $("settingsProvider").value, ai_model: $("settingsModel").value || null, ai_effort: $("settingsEffort").value};
 }
 
-function openSettings() {
+// stepId: show the settings of that step first.
+function openSettings(stepId) {
   const p = current();
   if (!p) return;
   fillLanguages($("settingsLanguage"), p.settings.language);
@@ -483,10 +564,15 @@ function openSettings() {
   $("settingsDialog").querySelector('[role="alert"]').hidden = true;
   $("settingsUnreadable").setCustomValidity("");
   $("settingsDialog").showModal();
+  const section = stepId && $("settingsDialog").querySelector(`[data-settings="${stepId}"]`);
+  if (!section) return;
+  section.querySelector("input").focus({preventScroll: true});
+  section.scrollIntoView({block: "center"});
 }
 
 async function saveSettings(event) {
   event.preventDefault();
+  const before = current();
   await api(`/projects/${currentId}/settings`, "PUT", {language: $("settingsLanguage").value, ...aiChoice(),
     problem_unreadable_confidence: Number($("settingsUnreadable").value),
     problem_doubtful_confidence: Number($("settingsDoubtful").value),
@@ -496,6 +582,7 @@ async function saveSettings(event) {
     layout_auto_approve: $("settingsAutoApprove").checked,
     ai_reading: $("settingsAiReading").checked,
     ai_reading_parallel: Number($("settingsAiParallel").value)});
+  noteUsedSettings(before);
   $("settingsDialog").close();
   await refresh();
 }

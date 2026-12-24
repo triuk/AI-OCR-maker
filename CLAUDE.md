@@ -31,7 +31,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 Each module's docstring is the authority for its format and rules; this list says where to look.
 
-- Workflow: the eleven steps in `src/ocrmaker/steps/__init__.py`; a step is `src/ocrmaker/steps/<id>_step.py`
+- Workflow: the eleven steps in `src/ocrmaker/steps/__init__.py` (`group`: steps sharing one tile, GLOSSARY: Step group); a step is `src/ocrmaker/steps/<id>_step.py`
   with a module-level `STEP` (`src/ocrmaker/step.py`), its preview `src/ocrmaker/ui/previews/<id>.js` drawing
   through `ocrmaker.pageViewer` (`ui/viewer.js`). Runs, rounds and the review service: `workflow.py`.
 - Pages, geometry, page transform: `pages.py` (the Import result is their authority). Steps read the PDF through

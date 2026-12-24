@@ -88,7 +88,7 @@
           <span id="checkAiResult" class="check-result" role="status"></span>
         </div>
       </fieldset>
-      <fieldset class="ai-settings">
+      <fieldset class="ai-settings" data-settings="problems">
         <legend>Detekce problémů</legend>
         <div class="field-row">
           <label>Nečitelné slovo pod důvěrou (%)<input id="settingsUnreadable" type="number" required min="0" max="100" step="1"></label>
@@ -97,12 +97,12 @@
         <label>Slovník projektu (jedno slovo na řádek)<textarea id="settingsDictionary" rows="4" spellcheck="false"></textarea></label>
         <p class="hint">Slova ze slovníku projektu se nehlásí jako chybějící ve slovníku. Změna se projeví po novém spuštění kroku.</p>
       </fieldset>
-      <fieldset class="ai-settings">
+      <fieldset class="ai-settings" data-settings="reconstruct">
         <legend>AI rekonstrukce</legend>
         <label>Přijmout rekonstrukci od důvěry AI (%)<input id="settingsReconstruction" type="number" required min="0" max="100" step="1"></label>
         <p class="hint">Při nižší jistotě zůstane místo nevyřešené: nečitelné slovo dostane značku <span data-marker></span>, pochybné čtení zůstane, jak ho přečetlo OCR. Návrh AI zůstane jako nápověda pro ruční kontrolu.</p>
       </fieldset>
-      <fieldset class="ai-settings">
+      <fieldset class="ai-settings" data-settings="ocr">
         <legend>Čtení textu</legend>
         <label class="check"><input id="settingsAiReading" type="checkbox"> Číst text oblastí pomocí AI</label>
         <p class="hint">Každou oblast rozvržení přečte AI (<span id="settingsAiReadingModel"></span>) a rámečky slov se najdou v tisku. Lokální OCR oblasti čte dál, ale jen jako míru úplnosti. Vypnuté: text je z lokálního OCR jako dřív.</p>
@@ -114,7 +114,7 @@
         <label class="check"><input id="settingsAutoApprove" type="checkbox"> Schvalovat rozvržení automaticky (bez zastavení)</label>
         <p class="hint">Běh se u Rozvržení nezastaví a pokračuje s rozvržením od AI (dávková práce, srovnávací měření). Vypnuté: po Rozvržení se běh zastaví, rozvržení lze upravit a pak ho schválit.</p>
       </fieldset>
-      <fieldset class="ai-settings">
+      <fieldset class="ai-settings" data-settings="lookup">
         <legend>Dohledání na webu</legend>
         <label class="check"><input id="settingsWebLookup" type="checkbox"> Dohledávat nevyřešená místa na webu</label>
         <p class="hint">Krátké cílené dotazy (jména, místa, názvy, čísla) přes webové vyhledávání zvoleného poskytovatele AI. Vypnuté: nevyřešená místa zůstanou, jak jsou (značka <span data-marker></span>, nebo pochybné čtení z OCR).</p>

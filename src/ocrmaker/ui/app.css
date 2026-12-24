@@ -76,7 +76,7 @@ main { flex: 1; min-width: 0; padding: 20px 28px 12px; height: 100vh; overflow: 
 .badge.failed { color: var(--error); background: var(--error-light); }
 .actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
 
-/* Workflow: one tile per step, in order, each showing its state. */
+/* Workflow: one tile per step or step group, in order, each showing its state. */
 .workflow { display: flex; align-items: center; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 6px; margin-bottom: 14px; }
 .workflow > button { display: grid; place-items: center; padding: 0; width: 32px; height: 44px; flex: none; color: var(--accent-strong); }
 .workflow > button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -85,33 +85,41 @@ main { flex: 1; min-width: 0; padding: 20px 28px 12px; height: 100vh; overflow: 
 .step .number { font-size: 11px; color: var(--muted); font-weight: 700; }
 .step .label { letter-spacing: -.01em; font-weight: 600; font-size: 12px; line-height: 1.25; }
 .step .state { font-size: 11px; color: var(--muted); margin-top: auto; }
-.step .state::before { content: "○ "; }
+:is(.step, .step-switch button) .state::before { content: "○ "; }
 .step.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .step.selected:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .project-card:focus-visible { outline-offset: -3px; }
 .step.running { background: var(--running-bg); border-color: transparent; }
-.step.running .state { color: var(--running-text); font-weight: 600; }
-.step.running .state::before { content: "◔ "; }
+:is(.step, .step-switch button).running .state { color: var(--running-text); font-weight: 600; }
+:is(.step, .step-switch button).running .state::before { content: "◔ "; }
 .step.done { background: var(--accent-light); border-color: transparent; }
-.step.done .state { color: var(--accent-strong); }
-.step.done .state::before { content: "✓ "; }
+:is(.step, .step-switch button).done .state { color: var(--accent-strong); }
+:is(.step, .step-switch button).done .state::before { content: "✓ "; }
 .step.warning { background: var(--warning-light); border-color: transparent; }
-.step.warning .state { color: var(--warning); font-weight: 600; }
-.step.warning .state::before { content: "⚠ "; }
+:is(.step, .step-switch button).warning .state { color: var(--warning); font-weight: 600; }
+:is(.step, .step-switch button).warning .state::before { content: "⚠ "; }
 .step.waiting { background: var(--warning-light); border-color: transparent; }
 .step.waiting .state { color: var(--warning); font-weight: 600; }
 .step.waiting .state::before { content: "◷ "; }
 .step.failed { background: var(--error-light); border-color: var(--error-border); }
-.step.failed .state { color: var(--error); font-weight: 600; }
-.step.failed .state::before { content: "✕ "; }
+:is(.step, .step-switch button).failed .state { color: var(--error); font-weight: 600; }
+:is(.step, .step-switch button).failed .state::before { content: "✕ "; }
 .step.unavailable .label { color: var(--muted); }
 .step progress { accent-color: var(--running); width: 100%; height: 4px; }
 .step .left { font-size: 11px; color: var(--muted); }
+.step .note { font-size: 11px; color: var(--warning); font-weight: 600; }
+.step .note::before { content: "⚠ "; }
 
 .notice { background: var(--warning-light); color: var(--warning); padding: 11px 14px; border-radius: 8px; line-height: 1.5; font-size: 12px; margin-bottom: 14px; white-space: pre-line; }
 .notice.error { background: var(--error-light); color: var(--error); }
 .notice .notice-action { display: block; margin-top: 9px; }
 .step-preview { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-height: 240px; }
+/* The steps of a step group, inside the preview panel. */
+.step-switch { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; }
+.step-switch button { display: grid; gap: 2px; align-content: start; text-align: left; padding: 6px 11px; min-height: 44px; }
+.step-switch .label { font-size: 12px; font-weight: 600; }
+.step-switch .state { font-size: 11px; color: var(--muted); }
+.step-switch button[aria-current="true"] { background: var(--accent-light); border-color: var(--accent); }
 .step-preview h2 { margin-bottom: 6px; }
 .preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .preview-head > h2 { margin-right: auto; }
@@ -177,13 +185,13 @@ dialog::backdrop { background: #12232f55; backdrop-filter: blur(3px); }
   .workflow > button { width: 44px; }
   .steps { grid-auto-columns: minmax(128px, 1fr); }
   .step { display: grid; grid-template-columns: auto 1fr; align-content: start; padding: 5px; }
-  .step .state, .step progress, .step .left { grid-column: 1 / -1; }
+  .step .state, .step progress, .step .left, .step .note { grid-column: 1 / -1; }
   .step-preview { padding: 8px; }
   .step-preview:has(.layed) { padding-inline: 0; border: 0; background: transparent; }
   .step-preview:has(.layed) > :is(.preview-head, .facts, .notice) { margin-inline: 8px; }
   .step-preview .facts { margin-bottom: 8px; }
   .preview-head { gap: 6px; align-items: center; }
-  .preview-head h2 { font-size: 18px; margin: 0; }
+  .preview-head h2 { font-size: 18px; margin-block: 0; }
   .preview-head button { padding: 5px 8px; min-height: 44px; }
 }
 @media (max-width: 360px) { .brand-symbol { display: none; } }
@@ -554,7 +562,7 @@ button.review-drafts { color: var(--warning); font-weight: 600; }
   .step { padding-block: 5px; gap: 2px; }
   .step-preview { padding-block: 8px; }
   .step-preview .facts, .review-modes { margin-bottom: 6px; }
-  .step-preview h2 { margin: 0; font-size: 18px; }
+  .step-preview h2 { margin-block: 0; font-size: 18px; }
   .preview-head button { padding-block: 5px; }
   .review-viewer .viewer-stage { height: max(260px, calc(100vh - 350px)); }
 }

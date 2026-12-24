@@ -60,3 +60,11 @@ def open_review(page):
     page.locator(".project-card").filter(has_text="zpravodaj").click()
     page.locator('[data-step="review"]').click()
     page.locator(".review-table").wait_for()
+
+
+def open_step(page, step):
+    """Open a step of the open project; a grouped step is reached through the tile of its group."""
+    target = page.locator(f'[data-step="{step}"]')
+    if not target.count():
+        page.locator("[data-group]").click()
+    target.click()

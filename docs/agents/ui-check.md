@@ -25,6 +25,9 @@ Without Playwright the default Python suite skips the browser modules. The brows
   overlay colours repeat and when short articles meet the top left corner of the page.
 - Check on a scan replaced by a solid colour that overlay outlines have a white edge and that the edge never
   covers the print inside the boxes. Block numbers must stay in the margins.
+- In the workflow strip, open the step group **Čtení a doplnění textu** and switch its steps with the keyboard.
+  Its tile names the running or failed step. **Nastavení kroku** opens the settings of that step, and a changed
+  setting offers a rerun. **Bloky** and **Pořadí čtení** lead to **Rozvržení**.
 - Scroll the legend in both directions. Check that the controls disappear when all items fit.
 - In **Rozvržení**, check that a rejected save blocks navigation and approval until resolved.
   Check rerun warnings for layout changes even when there are no text corrections. Start a note
@@ -115,7 +118,8 @@ with sync_playwright() as p:
     page.on("pageerror", lambda error: print("pageerror:", error))
     page.on("console", lambda message: message.type == "error" and print("console:", message.text))
     page.goto(url)
-    page.get_by_text("Bloky", exact=True).click()   # a step tile opens its preview
+    page.locator("[data-group]").click()             # the tile of a step group opens one of its steps
+    page.get_by_text("Bloky", exact=True).click()    # the switches in the preview panel lead to the others
     page.wait_for_selector(".block-badge")           # previews draw after their data arrives
     page.screenshot(path=out)
     browser.close()

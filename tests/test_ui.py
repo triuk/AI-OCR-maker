@@ -1,5 +1,5 @@
 """Browser regression checks on generated documents."""
-from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
+from ui_helpers import application as application, browser_page as browser_page, open_review, open_step, playwright
 
 
 def test_narrow_settings_fields_fit_and_dialog_returns_focus_after_refresh(page):
@@ -59,7 +59,7 @@ def test_project_opens_at_approval_or_export_and_steps_scroll(page):
 
 def test_escape_cancels_rerun_and_returns_to_the_fresh_read_button(page):
     page.locator(".project-card").filter(has_text="zpravodaj").click()
-    page.locator('[data-step="ocr"]').click()
+    open_step(page, "ocr")
     page.route("**/steps/ocr/rerun", lambda route: route.fulfill(json={"corrections": 1}))
     trigger = page.locator("[data-fresh-rerun]")
     trigger.press("Enter")

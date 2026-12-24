@@ -58,6 +58,8 @@ def test_a_project_is_created_from_an_uploaded_pdf_listed_and_opened(client, sou
     opened = client.get(f"/api/projects/{project['id']}").json()
     assert opened["source"]["file_name"] == "zpravodaj-2000-05.pdf"
     assert [step["state"] for step in opened["steps"]] == ["pending"] * 11
+    assert [step["id"] for step in opened["steps"] if step["group"] == "Čtení a doplnění textu"] == [
+        "ocr", "layout", "order", "problems", "reconstruct", "lookup"]
 
 
 def test_the_listing_describes_the_ten_workflow_steps_and_the_languages(client):

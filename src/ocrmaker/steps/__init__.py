@@ -19,22 +19,26 @@ class StepDefinition:
     label: str  # Czech, shown on the workflow tile
     # A manual step is where an automatic run stops and waits for the user.
     manual: bool = False
+    # Czech label of the step group (GLOSSARY) whose one workflow tile stands for this step and its neighbours.
+    group: str | None = None
 
     @property
     def module(self) -> str:
         return f"{__name__}.{self.id}_step"
 
 
+READING_GROUP = "Čtení a doplnění textu"
+
 STEPS = (
     StepDefinition("import", "Import"),
     StepDefinition("prepare", "Příprava obrazu"),
     StepDefinition("regions", "Rozvržení"),
-    StepDefinition("ocr", "Čtení textu"),
-    StepDefinition("layout", "Bloky"),
-    StepDefinition("order", "Pořadí čtení"),
-    StepDefinition("problems", "Detekce problémů"),
-    StepDefinition("reconstruct", "AI rekonstrukce"),
-    StepDefinition("lookup", "Dohledání na webu"),
+    StepDefinition("ocr", "Čtení textu", group=READING_GROUP),
+    StepDefinition("layout", "Bloky", group=READING_GROUP),
+    StepDefinition("order", "Pořadí čtení", group=READING_GROUP),
+    StepDefinition("problems", "Detekce problémů", group=READING_GROUP),
+    StepDefinition("reconstruct", "AI rekonstrukce", group=READING_GROUP),
+    StepDefinition("lookup", "Dohledání na webu", group=READING_GROUP),
     StepDefinition("review", "Ruční kontrola", manual=True),
     StepDefinition("export", "Export"),
 )

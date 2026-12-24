@@ -111,6 +111,10 @@ The fixed sequence of steps a project goes through, from import to export.
 **Step**:
 One stage of the workflow with its own result, log entries and step preview.
 
+**Step group**:
+Consecutive automatic steps shown to the user as one stage of the workflow. Each step in it keeps its own result, log entries and step preview.
+_Avoid_: Phase, combined step
+
 **Step preview**:
 The source pages shown with an overlay of what one step produced.
 _Avoid_: Visualization, debug view
