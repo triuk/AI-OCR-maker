@@ -97,6 +97,8 @@ The light theme uses a cool gray workspace, white panels and fields, blue-gray b
 
 **The Scan Color Rule.** Keep the scan on its white canvas in both themes. Draw semantic outlines and translucent fills in scan coordinates. In Ruční kontrola, the red marker, dashed amber doubtful reading, violet correction, and dashed gray deletion remain the same over the scan. Dark mode lightens legend swatch borders in the surrounding interface. Reading-order numbers distinguish articles when their colors repeat.
 
+Scans may be black and white or in color, so an outline never relies on its hue alone. Every outline drawn over a scan gets a white edge from `scanEdges` in [`viewer.js`](../src/ocrmaker/ui/viewer.js). The edge lies outside the boxes and spares neighbouring words. Outline colors keep at least 3:1 against white. Number labels sit in the margin next to their box, placed by `labelPlacer`.
+
 ## Typography
 
 Use the system sans-serif for the interface, including Czech text. Project titles are 25px and step headings 19px at full size. The project header drops to 21px and preview headings to 18px on narrow or short windows. Keep step labels at their compact 12px semibold size and status labels at 11px. Page numbers and zoom use tabular figures. Layout shortcut keycaps use an 11px monospace face. The transcription uses 14px type with a 1.7 line height to keep rows and individual words easy to follow.

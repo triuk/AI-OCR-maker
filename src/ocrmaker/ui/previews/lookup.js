@@ -3,7 +3,7 @@
 // doubtful readings kept as read), with the queries, the answer and the source URLs on hover, plus a list of
 // the page's web-settled words with clickable sources.
 (function () {
-  const {pageViewer, box, esc, count} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, count, esc} = window.ocrmaker;
   const STATUSES = {
     web: {cls: "lookup-web", label: "dohledáno na webu"},
     marker: {cls: "rec-unresolved", get label() { return window.ocrmaker.marker; }},
@@ -48,6 +48,7 @@
   }
 
   function draw(layer, overlay) {
+    scanEdges(layer, overlay.words.map(word => word.bbox));
     for (const word of overlay.words) {
       const status = STATUSES[statusOf(word)];
       const lines = [`${status.label}: ${quoted(word.text)}`, `Původní čtení: ${quoted(word.hint)}`];

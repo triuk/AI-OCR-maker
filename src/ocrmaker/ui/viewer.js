@@ -35,6 +35,27 @@
     return svg("rect", {x: x0, y: y0, width: x1 - x0, height: y1 - y0, ...attrs}, parent);
   }
 
+  // Overlay colours alone vanish on a colour scan. A white edge around the boxes gives every outline a contrast of its
+  // own on any print. The mask keeps the edge outside all the boxes, so it never covers the ink they hold; `keep` names
+  // more boxes to spare, such as neighbouring words. Boxes of one call share the mask: draw containers and the boxes
+  // inside them with separate calls.
+  let edges = 0;
+  function scanEdgeMarkup(bboxes, {cls = "", keep = []} = {}) {
+    if (!bboxes.length) return "";
+    const margin = 24, id = `scan-edge-${++edges}`;
+    const path = boxes => boxes.map(([x0, y0, x1, y1]) => `M${x0} ${y0}H${x1}V${y1}H${x0}Z`).join("");
+    const outline = path(bboxes);
+    const [left, top, right, bottom] = bboxes.reduce(([l, t, r, b], [x0, y0, x1, y1]) =>
+      [Math.min(l, x0), Math.min(t, y0), Math.max(r, x1), Math.max(b, y1)]);
+    const area = `x="${left - margin}" y="${top - margin}" width="${right - left + 2 * margin}" height="${bottom - top + 2 * margin}"`;
+    return `<mask id="${id}" maskUnits="userSpaceOnUse" ${area}><rect ${area} fill="#fff"/><path d="${outline}${path(keep)}"/></mask>`
+      + `<path class="scan-edge ${cls}" d="${outline}" mask="url(#${id})" aria-hidden="true"/>`;
+  }
+  const scanEdges = (layer, bboxes, options) => layer.insertAdjacentHTML("beforeend", scanEdgeMarkup(bboxes, options));
+
+  // A count with its Czech noun: count(3, "slovo", "slova", "slov") is "3 slova".
+  const count = (n, one, few, many) => `${n} ${window.ocrmaker.plural(n, one, few, many)}`;
+
   // Badges stay upright on rotated scans. Transform every corner before taking the bounds.
   function toRaster(page, x, y) {
     const [a, b, c, d, e, f] = page.raster.to_raster;
@@ -48,25 +69,57 @@
   const orderClass = (item, number = item.number) =>
     item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
 
-  // A count with its Czech noun: count(3, "slovo", "slova", "slov") is "3 slova".
-  const count = (n, one, few, many) => `${n} ${window.ocrmaker.plural(n, one, few, many)}`;
-
-  function drawOrderBlock(layer, bbox, cls, tip) {
-    // The light outer stroke keeps the dark inzerát outline visible over ink.
-    if (cls === "order-ad") box(bbox, {class: "order-ad-edge", "aria-hidden": "true"}, layer);
-    box(bbox, {class: `order-block ${cls}`, ...(tip ? {"data-tip": tip} : {})}, layer);
-  }
-
   // Number badges are sized relative to the raster so they read the same at any resolution.
   const badgeSize = page => Math.max(page.raster.width, page.raster.height) / 70;
 
-  function blockBadge(root, page, bbox, text, cls, tip) {
-    const size = badgeSize(page);
-    const [x, y] = rasterBounds(page, bbox);
-    const group = svg("g", {class: `block-badge ${cls}`, "data-tip": tip}, root);
-    svg("rect", {x: x - size * 0.2, y: y - size * 0.2, width: size * (0.55 * String(text).length + 0.6),
-                 height: size * 1.15, rx: size * 0.2}, group);
-    svg("text", {x: x + size * 0.1, y: y + size * 0.72, "font-size": size}, group).textContent = text;
+  // Finds the centre of a label next to its box, in raster pixels. It tries the margins around the box, sliding along
+  // them if other print or an earlier label already uses that space. On full-bleed scans it prefers a readable label.
+  function labelPlacer(page, bboxes) {
+    const {width, height} = page.raster;
+    const occupied = bboxes.map(bbox => rasterBounds(page, bbox)), placed = [];
+    const hits = (x, y, w, h, others) => others.some(([x0, y0, x1, y1]) =>
+      x + w > x0 && x - w < x1 && y + h > y0 && y - h < y1);
+    return (bbox, labelWidth, labelHeight) => {
+      const w = Math.min(labelWidth, width) / 2, h = Math.min(labelHeight, height) / 2;
+      const gap = h * 0.25;  // leave space for the outlines of the box and the label
+      const [left, top, right, bottom] = rasterBounds(page, bbox);
+      const middle = Math.min(top + h, (top + bottom) / 2);
+      let spot = null, free = false;
+      for (let d = 0; d <= 4 * h || !spot && d < Math.max(width, height); d += 2 * (h + gap)) {
+        for (const [cx, cy] of [[left - w - gap - d, middle], [left + w + d, top - h - gap],
+                                [right + w + gap + d, middle], [left + w + d, bottom + h + gap]]) {
+          const x = Math.max(w, Math.min(width - w, cx)), y = Math.max(h, Math.min(height - h, cy));
+          if (hits(x, y, w, h, placed)) continue;
+          free = !hits(x, y, w, h, occupied);
+          if (free || !spot) spot = [x, y];
+          if (free) break;
+        }
+        if (free) break;
+      }
+      const [x, y] = spot || [w, h];
+      placed.push([x - w, y - h, x + w, y + h]);
+      return [x, y];
+    };
+  }
+
+  // Block labels in the margins: [{bbox, text, cls, tip}].
+  function blockBadges(root, page, items) {
+    const size = badgeSize(page), place = labelPlacer(page, items.map(item => item.bbox));
+    for (const {bbox, text, cls, tip} of items) {
+      const width = size * (0.55 * String(text).length + 0.6), height = size * 1.15;
+      const [x, y] = place(bbox, width, height);
+      const group = svg("g", {class: `block-badge ${cls}`, "data-tip": tip}, root);
+      svg("rect", {x: x - width / 2, y: y - height / 2, width, height, rx: size * 0.2}, group);
+      svg("text", {x, y, "font-size": size, "text-anchor": "middle", "dominant-baseline": "central"}, group).textContent = text;
+    }
+  }
+  function orderBadge(root, page, place, bbox, text, attrs) {
+    const r = Math.min(badgeSize(page), page.raster.width / 2, page.raster.height / 2);
+    const [x, y] = place(bbox, 2 * r, 2 * r);
+    const group = svg("g", attrs, root);
+    svg("circle", {cx: x, cy: y, r}, group);
+    svg("text", {x, y, "font-size": String(text).length < 3 ? r * 1.15 : r * 0.8, "text-anchor": "middle",
+                 "dominant-baseline": "central"}, group).textContent = text;
   }
 
   async function overlayOf(project, step, index) {
@@ -517,6 +570,7 @@
   }
 
   window.ocrmaker = Object.assign(window.ocrmaker || {}, {
-    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, drawOrderBlock, blockBadge, count,
+    pageViewer, pageViewport, wheelZoom, svg, box, scanEdges, scanEdgeMarkup, editArea, setLegend, toRaster, orderClass, labelPlacer, blockBadges,
+    orderBadge, count,
   });
 })();

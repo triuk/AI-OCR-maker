@@ -23,6 +23,8 @@ Without Playwright the default Python suite skips the browser modules. The brows
   Keep the caret and new text when a previous save finishes. Check drafts in the queue and notes
   when the project refreshes. Use arrows, Home and End on the tabs. Verify article numbers when the
   overlay colours repeat and when short articles meet the top left corner of the page.
+- Check on a scan replaced by a solid colour that overlay outlines have a white edge and that the edge never
+  covers the print inside the boxes. Block numbers must stay in the margins.
 - Scroll the legend in both directions. Check that the controls disappear when all items fit.
 - In **Rozvržení**, check that a rejected save blocks navigation and approval until resolved.
   Check rerun warnings for layout changes even when there are no text corrections. Start a note

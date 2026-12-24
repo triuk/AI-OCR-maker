@@ -5,7 +5,7 @@
 // inferred words and estimated boxes marked apart; hovering an estimated box shows why ink placement could not place
 // it (ocrmaker/inkplacement.py).
 (function () {
-  const {pageViewer, box, count} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, count} = window.ocrmaker;
   // Confidence bands, best first: [lowest confidence, CSS class, Czech legend label].
   const BANDS = [[90, "ocr-high", "důvěra 90–100 %"], [75, "ocr-good", "75–90 %"], [50, "ocr-low", "50–75 %"],
                  [0, "ocr-poor", "pod 50 %"]];
@@ -58,6 +58,8 @@
   }
 
   function drawAi(layer, overlay) {
+    const words = overlay.words.map(word => word.bbox);
+    scanEdges(layer, (overlay.regions || []).map(region => region.bbox), {keep: words});
     for (const region of overlay.regions || []) {
       box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
                         "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
@@ -66,6 +68,7 @@
                              : "")
                           + (region.reused ? "\npřevzato z dřívějšího čtení (beze změny výřezu)" : "")}, layer);
     }
+    scanEdges(layer, words);
     for (const word of overlay.words) {
       const kind = word.estimated ? AI.estimated : word.inferred ? AI.inferred : AI.read;
       const notes = [word.inferred ? AI.inferred[1] : "", word.estimated ? `Odhadnutý rámeček: ${estimatedWhy(word.estimated)}` : ""];
@@ -76,6 +79,7 @@
 
   function draw(layer, overlay) {
     if (overlay.method === "ai_reading") return drawAi(layer, overlay);
+    scanEdges(layer, overlay.words.map(word => word.bbox));
     for (const word of overlay.words) {
       if (!word.text) {
         box(word.bbox, {class: `ocr-word ${EMPTY[0]}`, "data-tip": `Inkoust bez rozpoznaného textu\n${word.id}`}, layer);

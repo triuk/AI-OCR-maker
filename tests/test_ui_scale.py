@@ -2,6 +2,8 @@
 from itertools import combinations
 from math import dist
 
+import pymupdf
+import pytest
 from ui_helpers import application as application, browser_page as browser_page, open_review, playwright
 
 
@@ -142,3 +144,48 @@ def test_review_keeps_dense_order_badges_separate_at_the_top_left_corner(page):
         circles.append(((box["x"] + radius, box["y"] + radius), radius))
     for (a, r), (b, s) in combinations(circles, 2):
         assert dist(a, b) >= r + s - 0.1  # subpixel rounding
+
+
+@pytest.mark.parametrize("step, shape", [("ocr", ".ocr-word:not(.ocr-region)"), ("layout", ".layout-block"), ("order", ".order-block"),
+                                         ("export", ".export-word")])
+def test_outlines_have_a_white_edge_on_a_colour_scan_that_spares_the_print(page, step, shape):
+    blue = (28, 126, 214)
+    scan = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4))
+    scan.set_rect(scan.irect, blue)
+    page.route("**/pages/*/image*", lambda route: route.fulfill(body=scan.tobytes("png"), content_type="image/png"))
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    page.locator(f'[data-step="{step}"]').click()
+    page.locator(f".viewer-overlay {shape}").first.wait_for()  # the legend repeats some of the classes
+    # Leave the edge alone over the scan. Its own pixels show where it covers the print.
+    page.add_style_tag(content=".viewer-overlay *:not(.overlay-layer, .scan-edge, mask, mask *) { display: none; }")
+    boxes = page.evaluate("""selector => [...document.querySelector('.viewer-overlay').querySelectorAll(selector)].map(shape => {
+      const m = shape.parentNode.getScreenCTM(), v = name => shape[name].baseVal.value;
+      return [m.a * v('x') + m.e, m.d * v('y') + m.f, m.a * (v('x') + v('width')) + m.e, m.d * (v('y') + v('height')) + m.f];
+    })""", shape)
+    assert page.locator(".viewer-overlay .scan-edge").count() >= 1
+    picture = pymupdf.Pixmap(page.screenshot())
+    stage = page.locator(".viewer-stage").bounding_box()
+    checked = 0
+    for x0, y0, x1, y1 in boxes:
+        if not (stage["y"] + 6 < y0 and y1 < stage["y"] + stage["height"] - 6 and x1 - x0 > 8 and y1 - y0 > 8):
+            continue
+        inside = [picture.pixel(x, y)[:3] for x in range(round(x0) + 2, round(x1) - 1) for y in (round(y0) + 2, round(y1) - 2)]
+        assert set(inside) == {blue}
+        outside = picture.pixel(round((x0 + x1) / 2), round(y0) - 2)[:3]
+        assert min(outside) > 240 or any(a < (x0 + x1) / 2 < c and b < y0 - 1 < d for a, b, c, d in boxes)
+        checked += 1
+    assert checked
+
+
+def test_block_numbers_stay_off_the_print(page):
+    page.locator(".project-card").filter(has_text="zpravodaj").click()
+    page.locator('[data-step="layout"]').click()
+    page.locator(".block-badge").first.wait_for()
+    overlay = page.locator(".viewer-overlay").first
+    blocks = [block.bounding_box() for block in overlay.locator(".layout-block").all()]
+    badges = [badge.bounding_box() for badge in overlay.locator(".block-badge rect").all()]
+    assert len(badges) == len(blocks)
+    for badge in badges:
+        for block in blocks:
+            assert (badge["x"] >= block["x"] + block["width"] or badge["x"] + badge["width"] <= block["x"]
+                    or badge["y"] >= block["y"] + block["height"] or badge["y"] + badge["height"] <= block["y"])

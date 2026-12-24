@@ -2,7 +2,7 @@
 // Export step preview: the exported files and the run report to download, and the written text layer word by
 // word, with the words that export verification found a problem with highlighted.
 (function () {
-  const {pageViewer, box, api, apiUrl, esc, count} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, count, api, apiUrl, esc} = window.ocrmaker;
   const size = bytes => bytes >= 1048576 ? `${(bytes / 1048576).toLocaleString("cs-CZ", {maximumFractionDigits: 1})} MB`
     : `${Math.max(1, Math.round(bytes / 1024))} kB`;
   // Czech names of the verification finding kinds (ocrmaker.verify.KINDS).
@@ -14,6 +14,7 @@
   }
 
   function draw(layer, overlay) {
+    scanEdges(layer, [...overlay.words, ...(overlay.extra || [])].map(word => word.bbox));
     overlay.words.forEach((word, position) => {
       const flagged = word.findings && word.findings.length;
       const tip = `„${word.text}“\n${position + 1}. slovo textové vrstvy · ${word.id}`

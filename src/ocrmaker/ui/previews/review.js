@@ -8,7 +8,7 @@
 // offered as a one-click suggestion for the markers that match it (propagation). The Poznámky tab lists
 // region notes, drawn on the scan or entered as percentages.
 (function () {
-  const {pageViewer, box, svg, rasterBounds, orderClass, drawOrderBlock, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, orderClass, labelPlacer, orderBadge, api, apiUrl, esc, plural, toast} = window.ocrmaker;
   const MODES = {layout: "Rozvržení", order: "Pořadí čtení", confidence: "Důvěra"};
   // Which step's overlay each mode draws.
   const MODE_STEPS = {layout: "layout", order: "order", confidence: "ocr"};
@@ -175,86 +175,68 @@
     const articleNumbers = view => new Map(view.articles.filter(item => item.kind === "article")
       .map((item, index) => [item.id, index + 1]));
     function drawOrder(layer, articles, numbers, page) {
-      const {width, height} = page.raster;
-      const r = Math.min(Math.max(width, height) / 70, width / 2, height / 2);
-      const offset = r * 1.25;  // leave space for the outlines of the block and the badge
-      const blocks = new Map(articles.flatMap(item => item.blocks.map(block => [block, rasterBounds(page, block.bbox)])));
-      const occupied = [...blocks.values()];
-      const placed = [];
-      // Try the margins of the first block, sliding along them if a nearby article
-      // already uses that space. On full-bleed scans prefer a readable number.
-      function position([left, top, right, bottom]) {
-        let fallback;
-        const middle = Math.min(top + r, (top + bottom) / 2);
-        for (let d = 0; d < Math.max(width, height); d += 2 * offset) {
-          for (const [cx, cy] of [[left - offset - d, middle], [left + r + d, top - offset],
-                                 [right + offset + d, middle], [left + r + d, bottom + offset]]) {
-            const x = Math.max(r, Math.min(width - r, cx));
-            const y = Math.max(r, Math.min(height - r, cy));
-            if (placed.some(([px, py]) => Math.hypot(x - px, y - py) < 2 * r)) continue;
-            fallback ??= [x, y];
-            if (!occupied.some(([x0, y0, x1, y1]) =>
-              x + r > x0 && x - r < x1 && y + r > y0 && y - r < y1)) return [x, y];
-          }
-          if (fallback && d >= 4 * r) break;
-        }
-        return fallback || [r, r];
-      }
+      const bboxes = articles.flatMap(item => item.blocks.map(block => block.bbox));
+      const place = labelPlacer(page, bboxes);
+      scanEdges(layer, bboxes);
       for (const item of articles) {
         const number = numbers.get(item.id) ?? item.number;
         const cls = orderClass(item, number);
-        for (const block of item.blocks) drawOrderBlock(layer, block.bbox, cls);
+        for (const block of item.blocks) box(block.bbox, {class: `order-block ${cls}`}, layer);
         if (item.kind !== "article" || !item.blocks.length) continue;
-        const [x, y] = position(blocks.get(item.blocks[0]));
-        placed.push([x, y]);
-        const badge = svg("g", {class: `order-badge ${cls}`, "pointer-events": "none"}, layer.parentNode);
-        svg("circle", {cx: x, cy: y, r}, badge);
-        svg("text", {x, y, "text-anchor": "middle", "dominant-baseline": "central",
-                     "font-size": number < 100 ? r * 1.15 : r * .8}, badge).textContent = number;
+        orderBadge(layer.parentNode, page, place, item.blocks[0].bbox, number,
+                   {class: `order-badge ${cls}`, "pointer-events": "none"});
       }
     }
     function drawMode(layer, overlay, view, page) {
       if (!overlay) return;
       if (mode === "layout") {
+        scanEdges(layer, (overlay.blocks || []).map(block => block.bbox));
         for (const block of overlay.blocks || []) box(block.bbox, {class: `layout-block layout-${block.kind}`}, layer);
       } else if (mode === "order") {
         drawOrder(layer, overlay.articles || [], articleNumbers(view), page);
       } else {
-        for (const word of overlay.words || []) {
-          // An AI-read word has no confidence (null): it gets no band.
-          if (word.text && word.confidence != null) box(word.bbox, {class: `ocr-word ${BANDS.find(([lowest]) => word.confidence >= lowest)[1]}`}, layer);
+        // An AI-read word has no confidence (null): it gets no band.
+        const words = (overlay.words || []).filter(word => word.text && word.confidence != null);
+        scanEdges(layer, words.map(word => word.bbox));
+        for (const word of words) {
+          box(word.bbox, {class: `ocr-word ${BANDS.find(([lowest]) => word.confidence >= lowest)[1]}`}, layer);
         }
       }
     }
-    function drawNoteBox(layer, bbox, selected, attrs = {}) {
+    function drawNoteBox(layer, bbox, selected, keep, attrs = {}) {
       const stateClass = selected ? " selected" : "";
-      box(bbox, {class: `review-outline-backing review-note-backing${stateClass}`, "aria-hidden": "true"}, layer);
+      scanEdges(layer, [bbox], {keep});
       box(bbox, {class: `review-note${stateClass}`, ...attrs}, layer);
     }
 
     function draw(layer, overlay, page) {
       drawMode(layer, overlay.mode, overlay.view, page);
       const selected = state.selected && state.selected.page === page.index ? state.selected.target : null;
-      for (const word of pageWords(overlay.view)) {
+      const words = pageWords(overlay.view), keep = words.map(word => word.bbox);
+      const marked = word => word.deleted || ["marker", "doubtful", "manual"].includes(word.origin);
+      scanEdges(layer, words.filter(word => marked(word) && word.target !== selected).map(word => word.bbox), {keep});
+      // The outlines of the word being edited lie further out, clear of its ink.
+      scanEdges(layer, words.filter(word => word.target === selected).map(word => word.bbox), {cls: "wide", keep});
+      for (const word of words) {
         const cls = ["review-word", word.origin === "marker" ? "review-marker" : "", word.origin === "doubtful" ? "review-doubtful" : "",
                      word.deleted ? "review-deleted" : word.origin === "manual" ? "review-manual" : "",
                      selected === word.target ? "review-selected" : ""];
         const tip = word.deleted ? `Smazáno ručně (původně ${quoted(word.previous)})\nKlepnutím vrátíte nebo opravíte`
           : `${quoted(word.text)}\n${ORIGINS[word.origin] || word.origin}${trust(word.confidence)}\nKlepnutím opravíte`;
-        if (word.origin === "doubtful" && selected !== word.target) {
-          box(word.bbox, {class: "review-outline-backing review-doubtful-backing", "aria-hidden": "true"}, layer);
-        }
         box(word.bbox, {class: cls.join(" "), "data-select": word.target, "data-tip": tip}, layer);
       }
       // Over the words, but only a note's outline takes clicks: the words inside stay clickable.
       for (const note of overlay.view.notes || []) {
         const editing = state.note?.id === note.id;
-        drawNoteBox(layer, editing ? state.note.bbox : note.bbox, editing,
+        drawNoteBox(layer, editing ? state.note.bbox : note.bbox, editing, keep,
                     {"data-select": `note:${note.id}`, "data-tip": `Poznámka: ${note.text}\nKlepnutím upravíte`});
       }
-      if (state.note && !state.note.id && state.note.page === page.index) drawNoteBox(layer, state.note.bbox, true);
+      if (state.note && !state.note.id && state.note.page === page.index) drawNoteBox(layer, state.note.bbox, true, keep);
       const item = current();
-      if (item && item.page === page.index && state.tab === "queue") box(item.bbox, {class: "review-current"}, layer);
+      if (item && item.page === page.index && state.tab === "queue") {
+        scanEdges(layer, [item.bbox], {cls: "wide", keep});
+        box(item.bbox, {class: "review-current"}, layer);
+      }
     }
     async function load(index) {
       const [view, overlay] = await Promise.all([pageView(index), modeOverlay(index)]);

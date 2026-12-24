@@ -12,7 +12,7 @@
 //
 // While the server has no layout yet (Layout not run), the read-only overlay preview (`overlayPreview` below) shows.
 (function () {
-  const {pageViewer, box, blockBadge, api, apiUrl, esc, plural, toast, count: counted} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, scanEdgeMarkup, blockBadges, count: counted, api, apiUrl, esc, plural, toast} = window.ocrmaker;
 
   // ------------------------------------------------------------------ read-only overlay (no layout yet)
   const KINDS = [["article", "článek"], ["header", "záhlaví"], ["footer", "zápatí"], ["ad", "inzerát"]];
@@ -32,14 +32,17 @@
   }
 
   function draw(layer, overlay, page) {
-    const root = layer.parentNode;
+    const badges = [];
+    scanEdges(layer, overlay.regions.map(region => region.bbox));
     for (const region of overlay.regions) {
       const cls = CLASSES[region.kind] || "layout-body";
       const turned = region.orientation !== "0" ? `\nOrientace: ${region.orientation}` : "";
       const tip = `Oblast ${regionLabel(region)}: ${LABELS[region.kind] || region.kind}\n${region.title || ""}${turned}`;
       box(region.bbox, {class: `layout-block ${cls}`, "data-tip": tip}, layer);
-      blockBadge(root, page, region.bbox, regionLabel(region), cls, tip);
+      badges.push({bbox: region.bbox, text: regionLabel(region), cls, tip});
     }
+    blockBadges(layer.parentNode, page, badges);
+    scanEdges(layer, overlay.spots);
     for (const spot of overlay.spots) box(spot, {class: "regions-spot", "data-tip": "Inkoust mimo oblasti"}, layer);
   }
 
@@ -808,11 +811,12 @@
       const px = b => [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy];
       const selRegion = !om && sel && sel.page === i ? v.regions.find(r => r.id === sel.id) : null;
 
+      out += scanEdgeMarkup(v.regions.map(r => px(r.box)));
       for (const r of v.regions) {
         const [x0, y0, x1, y1] = px(r.box), hue = hueOf(lab[r.id].ordinal), part = v.parts[r.part];
         const unlocked = !r.locked, isSel = selRegion === r, isHover = hover && hover.page === i && hover.id === r.id && !om;
         const unknown = om && !clicked.has(r.id);
-        const stroke = unlocked ? `hsl(${hue},100%,45%)` : `hsl(${hue},62%,38%)`;
+        const stroke = unlocked ? `hsl(${hue},100%,28%)` : `hsl(${hue},62%,32%)`;
         const fill = unlocked ? `hsla(${hue},95%,52%,.28)` : `hsla(${hue},70%,45%,${isHover ? .2 : .11})`;
         const tip = `${lab[r.id].label} · ${KIND_NAME[part.kind]}${part.title ? " · " + part.title : ""}${r.orientation !== "0" ? " · otočení " + r.orientation : ""}${unlocked ? " · odemčeno" : " · zamčeno"}`;
         if (isSel) out += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="#fff" stroke-width="6" opacity=".9"/>`;
@@ -839,17 +843,20 @@
           const ex = bx - ux * 7, ey = by - uy * 7;
           const col = same ? `hsl(${hue},70%,32%)` : "#555";
           const cont = !same && v.parts[b.part].cont;
-          out += `<g pointer-events="none" opacity=".85"><line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="${cont ? 3 : 1.8}"${same ? "" : ' stroke-dasharray="7 5"'}/>
-            <polygon points="${bx - ux * 1},${by - uy * 1} ${ex - uy * 4.5},${ey + ux * 4.5} ${ex + uy * 4.5},${ey - ux * 4.5}" fill="${col}"/>
-            <circle cx="${ax}" cy="${ay}" r="2.6" fill="${col}"/></g>`;
+          out += `<g pointer-events="none" opacity=".85"><line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="#fff" stroke-width="${cont ? 4.6 : 3.4}"/>
+            <line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="${cont ? 3 : 1.8}"${same ? "" : ' stroke-dasharray="7 5"'}/>
+            <polygon points="${bx - ux * 1},${by - uy * 1} ${ex - uy * 4.5},${ey + ux * 4.5} ${ex + uy * 4.5},${ey - ux * 4.5}" fill="${col}" stroke="#fff" stroke-width="2" paint-order="stroke"/>
+            <circle cx="${ax}" cy="${ay}" r="2.6" fill="${col}" stroke="#fff" stroke-width="2" paint-order="stroke"/></g>`;
         }
       }
       // overlaps and ink spots
-      for (const p of problems(i)) {
+      const found = problems(i);
+      out += scanEdgeMarkup(found.map(p => px(p.rect)));
+      for (const p of found) {
         const [x0, y0, x1, y1] = px(p.rect);
         if (p.type === "overlap") out += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="url(#hat${i})" stroke="#d32020" stroke-width="1.5" pointer-events="none"><title>Překryv oblastí</title></rect>`;
         else out += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="rgba(230,30,30,.18)" stroke="#d32020" stroke-width="2" stroke-dasharray="5 3"><title>Nepokrytý text na straně</title></rect>
-          <text x="${x0 + 2}" y="${Math.max(11, y0 - 3)}" fill="#d32020">nepokryto</text>`;
+          <text x="${x0 + 2}" y="${Math.max(11, y0 - 3)}" fill="#b71c1c" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke">nepokryto</text>`;
       }
       // badges, tools, order overlay
       const occupied = v.regions.map(r => px(r.box));
@@ -865,10 +872,10 @@
         const kw = name ? name.length * 6.2 + 10 : 0;
         const x = clamp(x0 + 3, 0, W - bw - kw - 3);
         const y = marginY(x, bw + kw + 3, y0, y1, H, occupied) ?? Math.min(y0 + 3, H - 17);
-        out += `<g pointer-events="none" transform="translate(${x},${y})"><rect width="${bw}" height="17" rx="5" fill="${unplaced ? "#495057" : `hsl(${hue},62%,27%)`}"/>
+        out += `<g pointer-events="none" transform="translate(${x},${y})"><rect width="${bw}" height="17" rx="5" stroke="#fff" fill="${unplaced ? "#495057" : `hsl(${hue},62%,27%)`}"/>
           <text x="5" y="12.5" fill="#fff">${esc(label)}</text>`;
         if (name) {
-          out += `<rect x="${bw + 3}" width="${kw}" height="17" rx="5" fill="#2b2b2b"/><text x="${bw + 8}" y="12" fill="#fff" style="font-size:11px;font-weight:500">${name}</text>`;
+          out += `<rect x="${bw + 3}" width="${kw}" height="17" rx="5" fill="#2b2b2b" stroke="#fff"/><text x="${bw + 8}" y="12" fill="#fff" style="font-size:11px;font-weight:500">${name}</text>`;
         }
         out += `</g>`;
         const right = clamp(x1 - TOOL_SIZE, TOOL_STEP, W - TOOL_SIZE);
@@ -890,7 +897,7 @@
       }
       if (ptr && ptr.type === "draw" && ptr.page === i && ptr.live) {
         const [x0, y0, x1, y1] = px(ptr.live);
-        out += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="rgba(8,127,140,.15)" stroke="#087f8c" stroke-width="2" stroke-dasharray="6 4" pointer-events="none"/>`;
+        out += `${scanEdgeMarkup([[x0, y0, x1, y1]])}<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="rgba(8,127,140,.15)" stroke="#087f8c" stroke-width="2" stroke-dasharray="6 4" pointer-events="none"/>`;
       }
       if (flash && flash.page === i) {
         const [x0, y0, x1, y1] = px(flash.rect), pad = 6;

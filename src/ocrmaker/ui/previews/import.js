@@ -1,7 +1,7 @@
 "use strict";
 // Import step preview: page bounds (CropBox), the MediaBox and the scan image placement, with resolutions.
 (function () {
-  const {pageViewer, svg, box} = window.ocrmaker;
+  const {pageViewer, svg, box, scanEdges} = window.ocrmaker;
   const number = value => Number(value).toLocaleString("cs-CZ", {maximumFractionDigits: 1});
   const mm = points => Math.round(points / 72 * 25.4);
   const dpi = values => values[0] === values[1] || Math.abs(values[0] - values[1]) < 0.5
@@ -23,11 +23,14 @@
   function draw(layer, overlay, page) {
     const tip = describe(overlay, page);
     if (!same(overlay.mediabox, overlay.bounds)) {
+      scanEdges(layer, [overlay.mediabox]);
       box(overlay.mediabox, {class: "import-mediabox", "data-tip": "MediaBox: celá plocha stránky v PDF"}, layer);
     }
     if (overlay.image && !same(overlay.image.bbox, overlay.bounds)) {
+      scanEdges(layer, [overlay.image.bbox]);
       box(overlay.image.bbox, {class: "import-image", "data-tip": `Sken: ${overlay.image.width} × ${overlay.image.height} px, ${dpi(overlay.image.dpi)}`}, layer);
     }
+    scanEdges(layer, [overlay.bounds]);
     box(overlay.bounds, {class: "import-bounds", "data-tip": tip}, layer);
     // The label sits in the page's top-left corner as displayed, sized relative to the page.
     const size = Math.max(page.width, page.height) / 55;

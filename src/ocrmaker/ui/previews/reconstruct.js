@@ -4,7 +4,7 @@
 // that got the illegible marker and doubtful readings kept as read (with the original reading and the AI's
 // candidate).
 (function () {
-  const {pageViewer, box, count} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, count} = window.ocrmaker;
   const STATUSES = {
     accepted: {cls: "rec-accepted", label: "doplněno AI"},
     publisher_error: {cls: "rec-publisher", label: "chyba v tisku (ponecháno)"},
@@ -35,6 +35,7 @@
   }
 
   function draw(layer, overlay) {
+    scanEdges(layer, overlay.words.map(word => word.bbox));
     for (const word of overlay.words) {
       const status = STATUSES[statusOf(word)];
       const lines = [`${status.label}: ${quoted(word.text)}`, `Důvěra AI: ${percent(word.confidence)}`,

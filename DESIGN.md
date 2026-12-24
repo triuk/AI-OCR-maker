@@ -74,7 +74,7 @@ Spacing: step-gap 6px, page-gap 12px, review-gap 18px
 Radius: field 7px, button 8px, viewer 9px, panel 12px, dialog 16px, badge 30px
 North Star: "Czech digitization workbench"
 Rules:
-- The Scan Color Rule. Keep the scan on its white canvas in both themes.
+- The Scan Color Rule. Keep the scan on its white canvas in both themes. Give every overlay outline a white edge outside its box (`scanEdges`) so it reads on black-and-white and color scans.
 Don't:
 - Don't apply the dark workspace palette to the printed page or recolor the scan overlays with theme tokens.
 - Don't use opaque overlay fills or place large labels over printed text.

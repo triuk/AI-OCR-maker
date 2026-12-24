@@ -2,7 +2,7 @@
 // Problem detection step preview: unreadable words and doubtful readings in two colours; hovering shows the
 // reading, its confidence (Local OCR only) and why the word was flagged.
 (function () {
-  const {pageViewer, box, count} = window.ocrmaker;
+  const {pageViewer, box, scanEdges, count} = window.ocrmaker;
   const KINDS = {
     unreadable: {cls: "problem-unreadable", label: "nečitelné slovo"},
     doubtful: {cls: "problem-doubtful", label: "pochybné čtení"},
@@ -33,6 +33,7 @@
   }
 
   function draw(layer, overlay) {
+    scanEdges(layer, overlay.spots.map(spot => spot.bbox));
     for (const spot of overlay.spots) {
       const kind = KINDS[spot.kind];
       const reading = spot.text ? `„${spot.text}“` : "(bez textu)";
