@@ -48,6 +48,9 @@
   const orderClass = (item, number = item.number) =>
     item.kind === "article" ? `order-${(number - 1) % 8 + 1}` : `order-${item.kind}`;
 
+  // A count with its Czech noun: count(3, "slovo", "slova", "slov") is "3 slova".
+  const count = (n, one, few, many) => `${n} ${window.ocrmaker.plural(n, one, few, many)}`;
+
   function drawOrderBlock(layer, bbox, cls, tip) {
     // The light outer stroke keeps the dark inzerát outline visible over ink.
     if (cls === "order-ad") box(bbox, {class: "order-ad-edge", "aria-hidden": "true"}, layer);
@@ -514,6 +517,6 @@
   }
 
   window.ocrmaker = Object.assign(window.ocrmaker || {}, {
-    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, drawOrderBlock, blockBadge,
+    pageViewer, pageViewport, wheelZoom, svg, box, editArea, setLegend, toRaster, rasterBounds, orderClass, drawOrderBlock, blockBadge, count,
   });
 })();

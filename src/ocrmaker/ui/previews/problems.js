@@ -2,7 +2,7 @@
 // Problem detection step preview: unreadable words and doubtful readings in two colours; hovering shows the
 // reading, its confidence (Local OCR only) and why the word was flagged.
 (function () {
-  const {pageViewer, box} = window.ocrmaker;
+  const {pageViewer, box, count} = window.ocrmaker;
   const KINDS = {
     unreadable: {cls: "problem-unreadable", label: "nečitelné slovo"},
     doubtful: {cls: "problem-doubtful", label: "pochybné čtení"},
@@ -28,7 +28,8 @@
     if (!overlay) return `Strana ${page.index + 1}: bez výsledku detekce`;
     const {unreadable, doubtful} = overlay.counts;
     if (!unreadable && !doubtful) return `Strana ${page.index + 1}: žádné problémové místo`;
-    return `Strana ${page.index + 1}: ${unreadable} nečitelných slov, ${doubtful} pochybných čtení`;
+    return `Strana ${page.index + 1}: ${count(unreadable, "nečitelné slovo", "nečitelná slova", "nečitelných slov")}, `
+      + count(doubtful, "pochybné čtení", "pochybná čtení", "pochybných čtení");
   }
 
   function draw(layer, overlay) {

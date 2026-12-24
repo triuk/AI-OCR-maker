@@ -5,7 +5,7 @@
 // inferred words and estimated boxes marked apart; hovering an estimated box shows why ink placement could not place
 // it (ocrmaker/inkplacement.py).
 (function () {
-  const {pageViewer, box} = window.ocrmaker;
+  const {pageViewer, box, count} = window.ocrmaker;
   // Confidence bands, best first: [lowest confidence, CSS class, Czech legend label].
   const BANDS = [[90, "ocr-high", "důvěra 90–100 %"], [75, "ocr-good", "75–90 %"], [50, "ocr-low", "50–75 %"],
                  [0, "ocr-poor", "pod 50 %"]];
@@ -16,7 +16,6 @@
   const AI = {read: ["ocr-ai", "slovo přečtené AI"], inferred: ["ocr-inferred", "AI neviděla jasně"],
               estimated: ["ocr-estimated", "odhadnutý rámeček"], region: ["ocr-region", "oblast"]};
   const percent = value => `${Math.round(value)} %`;
-  const count = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
   const tokens = value => (value == null ? "neznámo tokenů" : `${value.toLocaleString("cs-CZ")} tokenů`);
   // Why the AI's answer for a region was refused (ocrmaker/steps/ocr_step.py), in Czech.
   const refused = (refusal, local) => (refusal.reason === "incomplete"
@@ -40,7 +39,7 @@
     const total = known.includes(null) ? null : known.reduce((sum, value) => sum + value, 0);
     const reused = regions.filter(region => region.reused).length;
     return `Strana ${page.index + 1}: ${count(overlay.words.length, "slovo", "slova", "slov")} přečetla AI `
-      + `v ${count(regions.length, "oblasti", "oblastech", "oblastech")}; požadavky tohoto běhu ${Math.round(seconds)} s `
+      + `${regions.length >= 2 && regions.length <= 4 ? "ve" : "v"} ${count(regions.length, "oblasti", "oblastech", "oblastech")}; požadavky tohoto běhu ${Math.round(seconds)} s `
       + `(součet), ${tokens(total)}`
       + (estimated ? `, ${count(estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}` : "")
       + (reused ? `; převzato z dřívějšího čtení: ${count(reused, "oblast", "oblasti", "oblastí")}` : "");
@@ -51,18 +50,18 @@
     if (overlay.method === "ai_reading") return describeAi(overlay, page);
     const words = overlay.words.filter(word => word.text);
     const empty = overlay.words.length - words.length;
-    if (!words.length) return `Strana ${page.index + 1}: žádné rozpoznané slovo` + (empty ? `, ${empty} prázdných rámečků` : "");
+    if (!words.length) return `Strana ${page.index + 1}: žádné rozpoznané slovo` + (empty ? `, ${count(empty, "prázdný rámeček", "prázdné rámečky", "prázdných rámečků")}` : "");
     const mean = words.reduce((sum, word) => sum + word.confidence, 0) / words.length;
     const weak = words.filter(word => word.confidence < 75).length;
-    return `Strana ${page.index + 1}: ${words.length} slov, ${overlay.lines.length} řádků, průměrná důvěra ${percent(mean)}`
-      + (weak ? `, ${weak} slov pod 75 %` : "") + (empty ? `, ${empty} prázdných rámečků` : "");
+    return `Strana ${page.index + 1}: ${count(words.length, "slovo", "slova", "slov")}, ${count(overlay.lines.length, "řádek", "řádky", "řádků")}, průměrná důvěra ${percent(mean)}`
+      + (weak ? `, ${count(weak, "slovo", "slova", "slov")} pod 75 %` : "") + (empty ? `, ${count(empty, "prázdný rámeček", "prázdné rámečky", "prázdných rámečků")}` : "");
   }
 
   function drawAi(layer, overlay) {
     for (const region of overlay.regions || []) {
       box(region.bbox, {class: `ocr-word ${AI.region[0]}`,
                         "data-tip": `Oblast ${region.id}: ${readBy(region)}\n${count(region.words, "slovo", "slova", "slov")}`
-                          + `, ${region.estimated} odhadnutých rámečků\n${region.seconds} s, ${tokens(region.tokens)}`
+                          + `, ${count(region.estimated, "odhadnutý rámeček", "odhadnuté rámečky", "odhadnutých rámečků")}\n${region.seconds} s, ${tokens(region.tokens)}`
                           + (region.attempts > 1 ? `\n${count(region.attempts, "pokus", "pokusy", "pokusů")}, odmítnuto: ${(region.rejected || []).map(refusal => refused(refusal, region.local_words)).join("; ")}`
                              : "")
                           + (region.reused ? "\npřevzato z dřívějšího čtení (beze změny výřezu)" : "")}, layer);

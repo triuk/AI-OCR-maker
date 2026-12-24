@@ -4,7 +4,7 @@
 // that got the illegible marker and doubtful readings kept as read (with the original reading and the AI's
 // candidate).
 (function () {
-  const {pageViewer, box} = window.ocrmaker;
+  const {pageViewer, box, count} = window.ocrmaker;
   const STATUSES = {
     accepted: {cls: "rec-accepted", label: "doplněno AI"},
     publisher_error: {cls: "rec-publisher", label: "chyba v tisku (ponecháno)"},
@@ -28,9 +28,10 @@
     if (!overlay) return `Strana ${page.index + 1}: bez výsledku rekonstrukce`;
     const {spots, resolved, markers, kept = 0, publisher_errors: errors} = overlay.counts;
     if (!spots) return `Strana ${page.index + 1}: žádné problémové místo`;
-    return `Strana ${page.index + 1}: ${spots} problémových míst, ${resolved} doplněno, ${markers} značek ${window.ocrmaker.marker}`
-      + (kept ? `, ${kept} pochybných čtení ponecháno` : "")
-      + (errors ? `, ${errors} chyb v tisku` : "") + (overlay.rejected ? " · odpověď AI odmítnuta" : "");
+    return `Strana ${page.index + 1}: ${count(spots, "problémové místo", "problémová místa", "problémových míst")}, `
+      + `${resolved} doplněno, ${count(markers, "značka", "značky", "značek")} ${window.ocrmaker.marker}`
+      + (kept ? `, ${count(kept, "pochybné čtení", "pochybná čtení", "pochybných čtení")} ponecháno` : "")
+      + (errors ? `, ${count(errors, "chyba", "chyby", "chyb")} v tisku` : "") + (overlay.rejected ? " · odpověď AI odmítnuta" : "");
   }
 
   function draw(layer, overlay) {

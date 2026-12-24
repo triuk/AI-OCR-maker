@@ -12,7 +12,7 @@
 //
 // While the server has no layout yet (Layout not run), the read-only overlay preview (`overlayPreview` below) shows.
 (function () {
-  const {pageViewer, box, blockBadge, api, apiUrl, esc, plural, toast} = window.ocrmaker;
+  const {pageViewer, box, blockBadge, api, apiUrl, esc, plural, toast, count: counted} = window.ocrmaker;
 
   // ------------------------------------------------------------------ read-only overlay (no layout yet)
   const KINDS = [["article", "článek"], ["header", "záhlaví"], ["footer", "zápatí"], ["ad", "inzerát"]];
@@ -27,7 +27,8 @@
     const articles = new Set(overlay.regions.map(region => region.article)).size;
     const source = overlay.source === "failed" ? " · bez použitelné odpovědi AI: celá strana je jedna oblast" : "";
     const issues = overlay.problems.length ? ` · problémů kontroly ${overlay.problems.length}` : "";
-    return `Strana ${page.index + 1}: ${overlay.regions.length} oblastí, ${articles} částí${issues}${source}`;
+    return `Strana ${page.index + 1}: ${counted(overlay.regions.length, "oblast", "oblasti", "oblastí")}, `
+      + `${counted(articles, "část", "části", "částí")}${issues}${source}`;
   }
 
   function draw(layer, overlay, page) {
@@ -57,7 +58,7 @@
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const r2 = v => Math.round(v * 100) / 100;
-  const count = (n, forms) => `${n} ${n === 1 ? forms[0] : n >= 2 && n <= 4 ? forms[1] : forms[2]}`;
+  const count = (n, forms) => counted(n, ...forms);
   const PROBLEMS = ["problém", "problémy", "problémů"];
   const UNLOCKED = ["odemčená oblast", "odemčené oblasti", "odemčených oblastí"];
   const CANCELLED = Symbol("cancelled");

@@ -3,7 +3,7 @@
 // doubtful readings kept as read), with the queries, the answer and the source URLs on hover, plus a list of
 // the page's web-settled words with clickable sources.
 (function () {
-  const {pageViewer, box, esc} = window.ocrmaker;
+  const {pageViewer, box, esc, count} = window.ocrmaker;
   const STATUSES = {
     web: {cls: "lookup-web", label: "dohledáno na webu"},
     marker: {cls: "rec-unresolved", get label() { return window.ocrmaker.marker; }},
@@ -28,11 +28,12 @@
   function describe(overlay, page) {
     if (!overlay) return `Strana ${page.index + 1}: bez výsledku dohledání`;
     const {spots, searched, settled, markers, kept = 0} = overlay.counts;
-    const left = `${markers} značek ${window.ocrmaker.marker}` + (kept ? `, ${kept} pochybných čtení` : "");
+    const left = `${count(markers, "značka", "značky", "značek")} ${window.ocrmaker.marker}`
+      + (kept ? `, ${count(kept, "pochybné čtení", "pochybná čtení", "pochybných čtení")}` : "");
     if (!overlay.enabled) return `Strana ${page.index + 1}: dohledání na webu je v nastavení vypnuto`
       + (spots ? `, zůstává ${left}` : "");
     if (!spots) return `Strana ${page.index + 1}: žádné nevyřešené místo`;
-    return `Strana ${page.index + 1}: ${spots} nevyřešených míst, ${searched} hledáno, ${settled} dohledáno, `
+    return `Strana ${page.index + 1}: ${count(spots, "nevyřešené místo", "nevyřešená místa", "nevyřešených míst")}, ${searched} hledáno, ${settled} dohledáno, `
       + `zůstává ${left}` + (overlay.rejected ? " · odpověď AI odmítnuta" : "");
   }
 

@@ -2,7 +2,7 @@
 // Layout step preview: every block outlined and coloured by its kind, with its number; hovering shows the
 // block's kind, size and first words.
 (function () {
-  const {pageViewer, box, blockBadge} = window.ocrmaker;
+  const {pageViewer, box, blockBadge, count} = window.ocrmaker;
   // [kind, Czech legend label]; the CSS class is `layout-<kind>`.
   const KINDS = [["body", "text"], ["heading", "nadpis"], ["caption", "popisek"], ["header", "záhlaví"],
                  ["footer", "zápatí"], ["table", "tabulka"], ["ad", "inzerát"]];
@@ -14,7 +14,8 @@
     const counts = {};
     for (const block of overlay.blocks) counts[block.kind] = (counts[block.kind] || 0) + 1;
     const parts = KINDS.filter(([kind]) => counts[kind]).map(([kind, label]) => `${label} ${counts[kind]}`);
-    return `Strana ${page.index + 1}: ${overlay.blocks.length} bloků, ${overlay.columns.length} sloupců · ${parts.join(", ")}`;
+    return `Strana ${page.index + 1}: ${count(overlay.blocks.length, "blok", "bloky", "bloků")}, `
+      + `${count(overlay.columns.length, "sloupec", "sloupce", "sloupců")} · ${parts.join(", ")}`;
   }
 
   function draw(layer, overlay, page) {
@@ -22,7 +23,7 @@
     for (const column of overlay.columns) box(column, {class: "layout-column"}, layer);
     for (const block of overlay.blocks) {
       const kind = block.layout_kind ? `${LABELS[block.kind]} (podle pořadí čtení; rozvržení: ${LABELS[block.layout_kind] || block.layout_kind})` : LABELS[block.kind] || block.kind;
-      const tip = `Blok ${block.number}: ${kind}\n${block.lines} řádků, ${block.words} slov\n„${block.text}…“\n${block.id}`;
+      const tip = `Blok ${block.number}: ${kind}\n${count(block.lines, "řádek", "řádky", "řádků")}, ${count(block.words, "slovo", "slova", "slov")}\n„${block.text}…“\n${block.id}`;
       box(block.bbox, {class: `layout-block layout-${block.kind}`, "data-tip": tip}, layer);
       blockBadge(root, page, block.bbox, block.number, `layout-${block.kind}`, tip);
     }

@@ -2,7 +2,7 @@
 // Reading order step preview: the articles numbered in reading order, each in its own colour, with arrows
 // leading from block to block in the order the text is read.
 (function () {
-  const {pageViewer, svg, toRaster, rasterBounds, orderClass, drawOrderBlock} = window.ocrmaker;
+  const {pageViewer, svg, toRaster, rasterBounds, orderClass, drawOrderBlock, count} = window.ocrmaker;
   const GROUPS = {article: "článek", header: "záhlaví", footer: "zápatí", ad: "inzerát"};
   const centre = (page, bbox) => toRaster(page, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2);
 
@@ -11,7 +11,7 @@
     const articles = overlay.articles.filter(item => item.kind === "article").length;
     const source = {regions: "pořadí z rozvržení", empty: "bez textu"}[overlay.source] || overlay.source;
     const continued = overlay.articles.filter(item => item.continues).map(item => `${item.number} navazuje na ${item.continues}`);
-    return `Strana ${page.index + 1}: ${articles} článků, ${source}` + (continued.length ? ` · ${continued.join(", ")}` : "")
+    return `Strana ${page.index + 1}: ${count(articles, "článek", "články", "článků")}, ${source}` + (continued.length ? ` · ${continued.join(", ")}` : "")
       + (overlay.reason ? ` · nepropojeno: ${overlay.reason}` : "");
   }
 
